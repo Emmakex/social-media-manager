@@ -1,0 +1,103 @@
+// Copyright (c) 2026 Eduardo Yauri. All rights reserved.
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { randomUUID } from 'node:crypto';
+import { MongoClient } from 'mongodb';
+import { MongoPublicationStore } from '../src/storage/mongo-publication.ts';
+import type { Aggregate } from '../src/storage/mongo-publication.ts';
+import { mongoCollectionPort } from '../src/storage/mongo-driver.ts';
+
+// Explicit opt-in; no supplied connection string or production access.
+// Run only against the dedicated local CI container.
+if (process.env.SMM_MONGO_INTEGRATION !== '1') throw new Error('explicit isolated Mongo integration opt-in required');
+const uri = 'mongodb://127.0.0.1:27017/?directConnection=true&retryWrites=false';
+function client() { return new MongoClient(uri, { serverSelectionTimeoutMS: 5000 }); }
+
+async function fixture() {
+  const name = 'smm_ci_' + randomUUID().replaceAll('-', '');
+  const a = client(), b = client();
+  try {
+    await Promise.all([a.connect(), b.connect()]);
+    const ca = a.db(name).collection<Aggregate>('publications');
+    const cb = b.db(name).collection<Aggregate>('publications');
+    const first = new MongoPublicationStore(mongoCollectionPort(ca));
+    const second = new MongoPublicationStore(mongoCollectionPort(cb));
+    const draft = await first.create('workspace-a', 'synthetic integration content');
+    const plan = await first.plan('workspace-a', draft._id, 'synthetic-account', 1000);
+    return { a,b,name,first,second,draft,plan,close: async () => {
+      try { await b.db(name).dropDatabase(); } finally { await Promise.all([a.close(),b.close()]); }
+    } };
+  } catch(e) { await Promise.allSettled([a.close(),b.close()]); throw e; }
+}
+
+test('two actual Mongo clients contend for one atomic claim', async () => {
+  const f = await fixture();
+  try {
+    const {first,second,draft,plan} = f;
+    await first.approve('workspace-a',draft._id,plan,'owner',1001);
+    const results = await Promise.allSettled([
+      first.claim('workspace-a',draft._id,plan,'owner',1002),
+      second.claim('workspace-a',draft._id,plan,'owner',1002)
+    ]);
+    const claims = results.filter(r=>r.status==='fulfilled');
+    assert.equal(claims.length,1);
+    const saved = (await second.read('workspace-a',draft._id))!.plans[0];
+    assert.equal(saved.state,'submitting');
+    assert.ok(saved.claimId);
+    await second.finish('workspace-a',draft._id,plan.id,saved.claimId!,{state:'accepted',providerId:'synthetic:receipt'},1003);
+    assert.equal((await first.read('workspace-a',draft._id))!.plans[0].providerId,'synthetic:receipt');
+    await assert.rejects(first.claim('workspace-a',draft._id,plan,'owner',1004));
+  } finally { await f.close(); }
+});
+
+test('workspace, expiry, integrity and stale revision constraints are enforced by Mongo', async () => {
+  const f = await fixture();
+  try {
+    const {first,second,draft,plan} = f;
+    await assert.rejects(second.approve('workspace-b',draft._id,plan,'owner',1001));
+    await assert.rejects(second.approve('workspace-a',draft._id,{...plan,text:'tampered'},'owner',1001));
+    await assert.rejects(second.approve('workspace-a',draft._id,plan,'owner',plan.expiresAt));
+    await first.approve('workspace-a',draft._id,plan,'owner',1001);
+    await second.revise('workspace-a',draft._id,1,'revised');
+    await assert.rejects(first.claim('workspace-a',draft._id,plan,'owner',1002));
+    assert.equal(await first.read('workspace-b',draft._id),null);
+    assert.equal((await first.read('workspace-a',draft._id))!.revision,2);
+  } finally { await f.close(); }
+});
+
+test('claim survives disconnect and reconnect; uncertain submission is not retried', async () => {
+  const f = await fixture();
+  const c = client();
+  try {
+    const {first,second,draft,plan} = f;
+    await first.approve('workspace-a',draft._id,plan,'owner',1001);
+    const claim = await first.claim('workspace-a',draft._id,plan,'owner',1002);
+    await f.a.close();
+    await c.connect();
+    const reconnected = new MongoPublicationStore(mongoCollectionPort(c.db(f.name).collection<Aggregate>('publications')));
+    const saved = (await reconnected.read('workspace-a',draft._id))!.plans[0];
+    assert.equal(saved.claimId,claim);
+    assert.equal(saved.state,'submitting');
+    await assert.rejects(reconnected.claim('workspace-a',draft._id,plan,'owner',1003));
+    await assert.rejects(second.finish('workspace-a',draft._id,plan.id,'wrong',{state:'unknown'},1003));
+    await reconnected.finish('workspace-a',draft._id,plan.id,claim,{state:'unknown'},1004);
+    await assert.rejects(second.claim('workspace-a',draft._id,plan,'owner',1005));
+    assert.equal((await second.read('workspace-a',draft._id))!.plans[0].state,'unknown');
+  } finally { await c.close(); await f.close(); }
+});
+
+test('Mongo positional update targets exact plan, including after draft revision', async () => {
+  const f = await fixture();
+  try {
+    const {first,second,draft,plan} = f;
+    const another = await second.plan('workspace-a',draft._id,'other-synthetic-account',1000);
+    await second.approve('workspace-a',draft._id,another,'owner',1001);
+    const claim = await second.claim('workspace-a',draft._id,another,'owner',1002);
+    await first.revise('workspace-a',draft._id,1,'new revision');
+    await assert.rejects(second.finish('workspace-a',draft._id,another.id,claim,{state:'accepted',providerId:''},1003));
+    await second.finish('workspace-a',draft._id,another.id,claim,{state:'accepted',providerId:'synthetic:another'},1004);
+    const saved = (await first.read('workspace-a',draft._id))!;
+    assert.equal(saved.plans.find(p=>p.id===plan.id)!.state,'planned');
+    assert.equal(saved.plans.find(p=>p.id===another.id)!.state,'accepted');
+  } finally { await f.close(); }
+});
