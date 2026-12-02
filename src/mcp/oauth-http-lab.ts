@@ -1,0 +1,76 @@
+// Copyright (c) 2026 Eduardo Yauri. All rights reserved.
+// Protected resource integration lab: IPv4 loopback only; no real provider or deployment.
+import { createServer, type IncomingMessage, type ServerResponse } from 'node:http';
+import { StreamableHTTPServerTransport } from '@modelcontextprotocol/sdk/server/streamableHttp.js';
+import { buildMockMcpServer } from './http-lab.ts';
+import { McpResourcePolicy } from '../auth/mcp-resource.ts';
+import type { PublicationService } from '../service/publication-service.ts';
+
+function send(res:ServerResponse,status:number,value:unknown){
+  res.writeHead(status,{'content-type':'application/json','cache-control':'no-store'});
+  res.end(JSON.stringify(value));
+}
+function object(v:unknown):v is Record<string,unknown>{return !!v&&typeof v==='object'&&!Array.isArray(v);}
+async function parse(req:IncomingMessage){
+  const chunks:Buffer[]=[];let size=0;
+  for await(const part of req){
+    const chunk=Buffer.isBuffer(part)?part:Buffer.from(part);
+    size+=chunk.length;
+    if(size>65536)throw Error('body limit');
+    chunks.push(chunk);
+  }
+  return JSON.parse(Buffer.concat(chunks).toString('utf8')) as unknown;
+}
+const permitted=new Set(['initialize','notifications/initialized','ping','tools/list','tools/call']);
+export async function startOAuthHttpLab(service:PublicationService,policy:McpResourcePolicy){
+  let host='';
+  const metadataPath=new URL(policy.metadataUrl).pathname;
+  const server=createServer({requestTimeout:10000},(req,res)=>{
+    void (async()=>{
+      if(req.socket.remoteAddress!=='127.0.0.1'||req.headers.host!==host||req.headers.origin!==undefined){
+        send(res,403,{error:'Forbidden'});return;
+      }
+      if(req.method==='GET'&&req.url===metadataPath){send(res,200,policy.metadata());return;}
+      if(req.url!=='/mcp'){send(res,404,{error:'Not found'});return;}
+      const deny=(r:{status:401|403;challenge:string})=>{
+        res.setHeader('www-authenticate',r.challenge);
+        send(res,r.status,{error:r.status===401?'Unauthorized':'Forbidden'});
+      };
+      if(!req.headers.authorization){
+        const result=await policy.authorize(undefined);
+        if(!result.ok)deny(result);else send(res,401,{error:'Unauthorized'});
+        return;
+      }
+      if(req.method!=='POST'){res.setHeader('allow','POST');send(res,405,{error:'Method not allowed'});return;}
+      if(!/^application\/json(?:\s*;|$)/i.test(req.headers['content-type']??'')){send(res,415,{error:'JSON required'});return;}
+      if(Number(req.headers['content-length']??0)>65536){send(res,413,{error:'Payload too large'});return;}
+      let msg:unknown;
+      try{msg=await parse(req);}catch{if(!res.destroyed)send(res,400,{error:'Invalid JSON or body limit'});return;}
+      // Reject batches and unsupported methods before any SDK dispatch.
+      if(!object(msg)||msg.jsonrpc!=='2.0'||typeof msg.method!=='string'||!permitted.has(msg.method)){
+        send(res,400,{error:'Unsupported request'});return;
+      }
+      let tool:string|undefined;
+      if(msg.method==='tools/call'){
+        if(!object(msg.params)||typeof msg.params.name!=='string'){send(res,400,{error:'Invalid tool call'});return;}
+        tool=msg.params.name;
+      }
+      const result=await policy.authorize(req.headers.authorization,tool);
+      if(!result.ok){deny(result);return;}
+      const mcp=buildMockMcpServer(service,result.context);
+      const transport=new StreamableHTTPServerTransport({sessionIdGenerator:undefined,enableJsonResponse:true});
+      const close=()=>{void mcp.close().catch(()=>{});};
+      res.once('close',close);
+      try{await mcp.connect(transport);await transport.handleRequest(req,res,msg);}
+      catch{if(!res.headersSent&&!res.destroyed)send(res,500,{error:'Lab request failed'});else if(!res.writableEnded)res.end();close();}
+    })().catch(()=>{if(!res.headersSent&&!res.destroyed)send(res,500,{error:'Lab request failed'});else if(!res.writableEnded)res.end();});
+  });
+  server.headersTimeout=5000;
+  await new Promise<void>((resolve,reject)=>{server.once('error',reject);server.listen(0,'127.0.0.1',()=>{server.off('error',reject);resolve();});});
+  const addr=server.address();
+  if(!addr||typeof addr==='string')throw Error('lab bind failed');
+  host='127.0.0.1:'+addr.port;
+  return {url:new URL('http://'+host+'/mcp'),metadataUrl:new URL('http://'+host+metadataPath),close:async()=>{
+    await new Promise<void>((resolve,reject)=>{server.close(e=>e?reject(e):resolve());server.closeAllConnections();});
+  }};
+}

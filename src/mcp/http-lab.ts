@@ -26,7 +26,7 @@ const descriptions = {
 } as const;
 type Name=keyof typeof schemas;
 
-function build(service:PublicationService,context:Context){
+export function buildMockMcpServer(service:PublicationService,context:Context){
   const server=new McpServer({name:'kairoseth-social-media-lab',version:'0.1.0'});
   for(const name of Object.keys(schemas) as Name[]){
     server.registerTool(name,{description:descriptions[name],inputSchema:schemas[name]},async(args:unknown)=>{
@@ -82,7 +82,7 @@ export async function startMcpHttpLab(service:PublicationService,identity:Readon
       if(Number(req.headers['content-length']??0)>65536){reply(res,413,'Payload too large');return;}
       let parsed:unknown;
       try{parsed=await body(req);}catch{if(!res.destroyed)reply(res,400,'Invalid JSON or body limit');return;}
-      const mcp=build(service,context);
+      const mcp=buildMockMcpServer(service,context);
       const transport=new StreamableHTTPServerTransport({sessionIdGenerator:undefined,enableJsonResponse:true});
       const close=()=>{void mcp.close().catch(()=>{});};
       res.once('close',close);
