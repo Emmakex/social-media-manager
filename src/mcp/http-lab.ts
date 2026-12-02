@@ -29,7 +29,7 @@ type Name=keyof typeof schemas;
 function build(service:PublicationService,context:Context){
   const server=new McpServer({name:'kairoseth-social-media-lab',version:'0.1.0'});
   for(const name of Object.keys(schemas) as Name[]){
-    server.registerTool(name,{description:descriptions[name],inputSchema:schemas[name]},async(args)=>{
+    server.registerTool(name,{description:descriptions[name],inputSchema:schemas[name]},async(args:unknown)=>{
       try{
         const result=await invokePublicationTool(service,context,name,args);
         return {content:[{type:'text' as const,text:JSON.stringify(result)}]};
@@ -62,7 +62,7 @@ export async function startMcpHttpLab(service:PublicationService,identity:Readon
   const expected=digest(token);
   const context:Context=Object.freeze({actorId:identity.actorId,workspaceId:identity.workspaceId,channel:'mcp'});
   let allowedHost='';
-  const http=createServer({requestTimeout:10000,headersTimeout:5000},(req,res)=>{
+  const http=createServer({requestTimeout:10000},(req,res)=>{
     void (async()=>{
       if(req.socket.remoteAddress!=='127.0.0.1'||req.headers.host!==allowedHost||req.headers.origin!==undefined){
         reply(res,403,'Forbidden');return;
@@ -96,6 +96,7 @@ export async function startMcpHttpLab(service:PublicationService,identity:Readon
       }
     })().catch(()=>{if(!res.headersSent&&!res.destroyed)reply(res,500,'Lab request failed');else if(!res.writableEnded)res.end();});
   });
+  http.headersTimeout=5000;
   await new Promise<void>((resolve,reject)=>{
     http.once('error',reject);http.listen(0,'127.0.0.1',()=>{http.off('error',reject);resolve();});
   });

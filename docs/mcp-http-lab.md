@@ -15,3 +15,7 @@ Three new tests exercise the official SDK client and HTTP transport, tool discov
 Adding the SDK and Zod requires refreshing the previously certified lockfile. CI temporarily installs pinned direct dependencies and captures the resulting public-registry lockfile for review. Verify its digest and registry URLs, commit it, restore npm ci, and rerun full checks before merging. Do not treat the previous green CI on main as certification of this branch. SDK version line chosen for minimal change on Node 22; re-evaluate v2 support before production.
 
 No production data, credentials, or deployment authorized.
+
+## First CI evidence and correction
+
+Run 46959079195 (job 143741633466) installed the SDK dependencies but failed strict typecheck on an implicit any callback and headersTimeout passed in unsupported Node ServerOptions. Tests were skipped; no protocol pass is claimed. This follow-up explicitly types the untrusted callback argument as unknown, retains strict validation in dispatch, and assigns headersTimeout on the server instance. The lockfile recovered from the job log matches independently computed SHA-256 dabf24d3f171ff7be20d57b821527a75f9537380db722f39e475564dffb66205. All 110 resolved dependencies have public npm registry URLs and SHA-512 integrity entries; pinned direct versions match package.json. Restored npm ci. Full CI still required before merge. No dependency vulnerability audit or production readiness claimed.

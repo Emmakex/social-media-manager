@@ -28,14 +28,8 @@ jobs:
         with:
           node-version: '22.16.0'
       - run: node --version
-      - name: Update lockfile for pinned MCP lab dependencies
-        run: npm install --ignore-scripts --no-audit --no-fund --registry=https://registry.npmjs.org
-      - name: Capture public dependency lockfile for review
-        run: |
-          sha256sum package-lock.json
-          echo SMM_LOCKFILE_BEGIN
-          base64 -w 120 package-lock.json
-          echo SMM_LOCKFILE_END
+      - name: Install locked dependencies
+        run: npm ci --ignore-scripts --no-audit --no-fund
       - run: npm run typecheck
       - run: npm run check
       - run: npm test
