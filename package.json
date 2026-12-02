@@ -9,13 +9,15 @@
   },
   "scripts": {
     "test": "node --experimental-strip-types --test test/*.test.ts",
-    "check": "node --experimental-strip-types --check src/core/publication.ts && node --experimental-strip-types --check src/providers/mock.ts && node --experimental-strip-types --check src/storage/mongo-publication.ts && node --experimental-strip-types --check src/storage/mongo-driver.ts && node --experimental-strip-types --check test/mongo-publication.integration.ts",
+    "check": "node --experimental-strip-types --check src/core/publication.ts && node --experimental-strip-types --check src/providers/mock.ts && node --experimental-strip-types --check src/storage/mongo-publication.ts && node --experimental-strip-types --check src/storage/mongo-driver.ts && node --experimental-strip-types --check test/mongo-publication.integration.ts && node --experimental-strip-types --check src/mcp/http-lab.ts",
     "test:integration": "node --experimental-strip-types --test test/mongo-publication.integration.ts",
     "typecheck": "tsc --noEmit"
   },
   "devDependencies": {
     "mongodb": "6.21.0",
     "typescript": "5.9.3",
-    "@types/node": "22.15.3"
+    "@types/node": "22.15.3",
+    "@modelcontextprotocol/sdk": "1.32.2",
+    "zod": "4.1.13"
   }
 }
