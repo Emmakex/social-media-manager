@@ -1,0 +1,26 @@
+# Kairoseth Social Media Manager
+
+Independent, self-hosted social publishing and professional opportunity platform, controlled through a first-party MCP server.
+
+Copyright (c) 2026 Eduardo Yauri. All rights reserved. See [LICENSE](LICENSE).
+
+## First vertical slice
+
+1. Connect the owner's personal LinkedIn account through official OAuth.
+2. Compose a text draft, preview the exact content and destination, approve an immutable publication plan, publish once, retain the provider receipt.
+3. Manage career opportunities and commercial leads in separate private workspaces using permitted sources and human-reviewed outreach.
+
+No paid social management subscription is required by design. External API access, usage limits and infrastructure costs are not guaranteed.
+
+## Project documents
+
+- [Architecture](docs/architecture.md)
+- [LinkedIn integration](docs/linkedin.md)
+- [Security and privacy](SECURITY.md)
+- [Roadmap and acceptance gates](docs/roadmap.md)
+
+## Status
+
+Phase 1: architecture baseline. No live server, account connection, scheduler or publication capability has been implemented or certified yet.
+
+Do not store tokens, CVs, personal contact data, prospect records, customer data or deployment secrets in this public repository.
