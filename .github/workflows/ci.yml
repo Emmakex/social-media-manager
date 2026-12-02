@@ -9,7 +9,17 @@ permissions:
 jobs:
   core:
     runs-on: ubuntu-latest
-    timeout-minutes: 5
+    timeout-minutes: 10
+    services:
+      mongo:
+        image: mongo:8.0
+        ports:
+          - 27017:27017
+        options: >-
+          --health-cmd "mongosh --quiet --eval 'db.adminCommand({ping:1}).ok' | grep -q 1"
+          --health-interval 10s
+          --health-timeout 5s
+          --health-retries 10
     steps:
       - uses: actions/checkout@v4
         with:
@@ -18,5 +28,12 @@ jobs:
         with:
           node-version: '22.16.0'
       - run: node --version
+      - name: Install locked dependencies
+        run: npm ci --ignore-scripts --no-audit --no-fund
+      - run: npm run typecheck
       - run: npm run check
       - run: npm test
+      - name: Real isolated MongoDB integration
+        env:
+          SMM_MONGO_INTEGRATION: '1'
+        run: npm run test:integration
