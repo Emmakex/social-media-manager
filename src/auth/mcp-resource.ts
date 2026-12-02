@@ -1,0 +1,82 @@
+// Copyright (c) 2026 Eduardo Yauri. All rights reserved.
+// Resource-server authorization policy. No authorization server or network listener here.
+import type { Context } from '../service/publication-service.ts';
+import { toolSpecs } from '../mcp/publication-tools.ts';
+
+export const toolScopes = {
+  social_create_draft:'social:draft',
+  social_plan_publish:'social:draft',
+  social_preview_post:'social:read',
+  social_apply_publish:'social:apply',
+  social_get_receipt:'social:read'
+} as const satisfies Record<keyof typeof toolSpecs,string>;
+export type Scope = typeof toolScopes[keyof typeof toolScopes];
+export type ResourceConfig = Readonly<{resource:string;issuer:string}>;
+export type Binding = Readonly<{actorId:string;workspaceId:string;enabled:boolean}>;
+type Dependencies = {
+  // Trusted authorization-server introspection adapter, not arbitrary client JSON.
+  introspect:(token:string)=>Promise<unknown>;
+  resolveBinding:(issuer:string,subject:string)=>Promise<Binding|null>;
+  now?:()=>number;
+};
+type Failure = {ok:false;status:401|403;challenge:string};
+type Success = {ok:true;context:Context;scopes:readonly string[]};
+function httpsUrl(value:string) {
+  const u=new URL(value);
+  if(u.protocol!=='https:'||u.username||u.password||u.search||u.hash||u.href!==value)throw Error('invalid canonical HTTPS URL');
+  return u;
+}
+function record(value:unknown):value is Record<string,unknown>{
+  return !!value&&typeof value==='object'&&!Array.isArray(value);
+}
+const scopeSyntax=/^[\x21\x23-\x5B\x5D-\x7E]+$/;
+export class McpResourcePolicy {
+  #cfg:ResourceConfig;
+  #deps:Dependencies;
+  #metadataUrl:string;
+  constructor(cfg:ResourceConfig,deps:Dependencies){
+    const u=httpsUrl(cfg.resource);
+    httpsUrl(cfg.issuer);
+    if(u.pathname!=='/mcp')throw Error('expected /mcp resource');
+    this.#cfg=Object.freeze({...cfg});
+    this.#deps=deps;
+    this.#metadataUrl=u.origin+'/.well-known/oauth-protected-resource/mcp';
+  }
+  get metadataUrl(){return this.#metadataUrl;}
+  metadata(){
+    return {
+      resource:this.#cfg.resource,
+      authorization_servers:[this.#cfg.issuer],
+      scopes_supported:[...new Set(Object.values(toolScopes))],
+      bearer_methods_supported:['header']
+    };
+  }
+  #deny(status:401|403,required?:Scope):Failure{
+    const error=status===401?'invalid_token':'insufficient_scope';
+    return {ok:false,status,challenge:'Bearer resource_metadata="'+this.#metadataUrl+'", error="'+error+'"'+(required?', scope="'+required+'"':'')};
+  }
+  async authorize(header:string|undefined,tool?:string):Promise<Success|Failure>{
+    // Initialization/discovery calls have no tool scope but still require a valid identity.
+    if(tool!==undefined&&!Object.hasOwn(toolScopes,tool))return this.#deny(403);
+    const required=tool===undefined?undefined:toolScopes[tool as keyof typeof toolScopes];
+    if(typeof header!=='string'||header.length>8192||!/^Bearer [A-Za-z0-9._~+\/-]+=*$/i.test(header))return this.#deny(401);
+    let claims:unknown;
+    try{claims=await this.#deps.introspect(header.slice(7));}catch{return this.#deny(401);}
+    const now=Math.floor((this.#deps.now??Date.now)()/1000);
+    if(!record(claims)||claims.active!==true||claims.iss!==this.#cfg.issuer||
+      typeof claims.sub!=='string'||!claims.sub.trim()||claims.sub.length>256||
+      typeof claims.exp!=='number'||!Number.isSafeInteger(claims.exp)||claims.exp<=now||
+      (claims.nbf!==undefined&&(typeof claims.nbf!=='number'||!Number.isSafeInteger(claims.nbf)||claims.nbf>now))||
+      typeof claims.scope!=='string'||claims.scope.length>4096)return this.#deny(401);
+    // Strict single-resource audience. Never accept a token for LinkedIn or another API.
+    const audience=typeof claims.aud==='string'?[claims.aud]:claims.aud;
+    if(!Array.isArray(audience)||audience.length!==1||audience[0]!==this.#cfg.resource)return this.#deny(401);
+    const scopes=claims.scope.split(' ').filter(Boolean);
+    if(!scopes.every(s=>scopeSyntax.test(s)))return this.#deny(401);
+    if(required&&!scopes.includes(required))return this.#deny(403,required);
+    let binding:Binding|null;
+    try{binding=await this.#deps.resolveBinding(this.#cfg.issuer,claims.sub);}catch{return this.#deny(401);}
+    if(!binding||!binding.enabled||!binding.actorId||!binding.workspaceId)return this.#deny(401);
+    return {ok:true,context:Object.freeze({actorId:binding.actorId,workspaceId:binding.workspaceId,channel:'mcp'}),scopes:Object.freeze([...new Set(scopes)])};
+  }
+}
