@@ -2,6 +2,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { randomBytes } from 'node:crypto';
+import { request } from 'node:http';
 import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { StreamableHTTPClientTransport } from '@modelcontextprotocol/sdk/client/streamableHttp.js';
 import { startMcpHttpLab } from '../src/mcp/http-lab.ts';
@@ -28,6 +29,19 @@ function fixture(){
   });
   return {service,calls:()=>calls,token:randomBytes(32).toString('hex')};
 }
+// Use Node's raw HTTP client for the Host guard: fetch/Undici may normalize Host.
+async function statusWithHost(url:URL,token:string,host:string):Promise<number>{
+  return new Promise((resolve,reject)=>{
+    const req=request(url,{method:'POST',headers:{host,authorization:'Bearer '+token,'content-type':'application/json','content-length':'2'}},res=>{
+      res.resume();
+      res.once('end',()=>resolve(res.statusCode ?? 0));
+      res.once('error',reject);
+    });
+    req.setTimeout(5000,()=>req.destroy(new Error('HTTP guard request timed out')));
+    req.once('error',reject);
+    req.end('{}');
+  });
+}
 const identity={actorId:'lab-owner',workspaceId:'lab-workspace'};
 function transport(url:URL,token:string){
   return new StreamableHTTPClientTransport(url,{requestInit:{headers:{authorization:'Bearer '+token}}});
@@ -52,7 +66,11 @@ test('HTTP rejects missing credentials, wrong token, origin, host and unsupporte
     assert.equal((await fetch(lab.url,{method:'POST'})).status,401);
     assert.equal((await fetch(lab.url,{method:'POST',headers:{authorization:'Bearer '+randomBytes(32).toString('hex')}})).status,401);
     assert.equal((await fetch(lab.url,{method:'POST',headers:{authorization:'Bearer '+f.token,origin:'https://invalid.example'}})).status,403);
-    assert.equal((await fetch(lab.url,{method:'POST',headers:{authorization:'Bearer '+f.token,host:'invalid.example'}})).status,403);
+    assert.equal(await statusWithHost(lab.url,f.token,'invalid.example'),403);
+    // Same request with the correct Host must reach the protocol layer.
+    const protocolStatus=await statusWithHost(lab.url,f.token,lab.url.host);
+    assert.notEqual(protocolStatus,403);
+    assert.notEqual(protocolStatus,401);
     assert.equal((await fetch(lab.url,{headers:{authorization:'Bearer '+f.token}})).status,405);
     assert.equal(f.calls(),0);
   }finally{await lab.close();}
