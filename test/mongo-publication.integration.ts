@@ -101,3 +101,16 @@ test('Mongo positional update targets exact plan, including after draft revision
     assert.equal(saved.plans.find(p=>p.id===another.id)!.state,'accepted');
   } finally { await f.close(); }
 });
+
+test('real Mongo atomic draft preview is durable and workspace-bound',async()=>{
+  const f=await fixture();
+  try{
+    const p=await f.first.createPlanned('workspace-a','synthetic-account','exact synthetic draft',1000);
+    const saved=await f.second.read('workspace-a',p.draftId);
+    assert.equal(saved?.text,'exact synthetic draft');
+    assert.equal(saved?.plans.length,1);
+    assert.deepEqual(saved?.plans[0],p.plan);
+    assert.equal(p.plan.state,'planned');
+    assert.equal(await f.second.read('workspace-b',p.draftId),null);
+  }finally{await f.close();}
+});

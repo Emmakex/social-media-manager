@@ -7,7 +7,9 @@ import { buildLinkedInDraftServer } from '../src/mcp/linkedin-draft-tools.ts';
 import { McpResourcePolicy } from '../src/auth/mcp-resource.ts';
 import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { InMemoryTransport } from '@modelcontextprotocol/sdk/inMemory.js';
-import type { Context } from '../src/service/publication-service.ts';
+import type { Context, PublicationService } from '../src/service/publication-service.ts';
+import { startOAuthHttpLab } from '../src/mcp/oauth-http-lab.ts';
+import { StreamableHTTPClientTransport } from '@modelcontextprotocol/sdk/client/streamableHttp.js';
 const ctx:Context={actorId:'smm-owner',workspaceId:'smm-owner-workspace',channel:'mcp'};
 function fixture(){
   const docs=new Map<string,Aggregate>();let now=1000,account='linkedin-personal:'+'a'.repeat(64);
@@ -46,4 +48,29 @@ test('draft OAuth policy keeps read and write scopes distinct and blocks apply e
   scope='social:read social:draft social:apply';assert.equal((await policy.authorize('Bearer token','social_create_draft')).ok,true);
   assert.equal((await policy.authorize('Bearer token','social_apply_publish')).ok,false);assert.equal((await policy.authorize('Bearer token','social_get_receipt')).ok,false);
   assert.deepEqual(policy.metadata().scopes_supported.sort(),['social:draft','social:read']);
+});
+
+test('protected HTTP draft mode never dispatches mock service or publishing, checks scopes per call',async()=>{
+  const f=fixture(),resource='https://example.com/mcp',issuer='https://example.com/issuer';
+  const policy=new McpResourcePolicy({resource,issuer},{draftOnly:true,linkedInDraftOnly:true,now:()=>1000,
+    introspect:async(token)=>({active:token==='read' || token==='draft',iss:issuer,aud:resource,sub:'subject',exp:100,scope:token==='draft'?'social:read social:draft':'social:read'}),
+    resolveBinding:async()=>({...ctx,enabled:true})});
+  const forbidden=new Proxy({} as PublicationService,{get(){throw Error('mock service inaccessible');}});
+  const lab=await startOAuthHttpLab(forbidden,policy,{draftOnly:true,linkedInDrafts:f.service});
+  const client=new Client({name:'draft-http-test',version:'1'});
+  const rpc=(name:string,args:unknown,token:string)=>fetch(lab.url,{method:'POST',headers:{authorization:'Bearer '+token,'content-type':'application/json',accept:'application/json, text/event-stream'},body:JSON.stringify({jsonrpc:'2.0',id:1,method:'tools/call',params:{name,arguments:args}})});
+  try{
+    await client.connect(new StreamableHTTPClientTransport(lab.url,{requestInit:{headers:{authorization:'Bearer draft'}}}));
+    assert.deepEqual((await client.listTools()).tools.map(t=>t.name).sort(),['social_create_draft','social_preview_post']);
+    assert.equal((await rpc('social_create_draft',{text:'blocked'},'read')).status,403);
+    assert.equal((await rpc('social_apply_publish',{},'draft')).status,403);
+    assert.equal((await rpc('social_approve',{},'draft')).status,403);
+    assert.equal((await rpc('social_create_draft',{text:'blocked'},'revoked')).status,401);
+    assert.equal(f.docs.size,0);
+    const res=await client.callTool({name:'social_create_draft',arguments:{text:'synthetic protected draft'}});
+    assert.notEqual(res.isError,true);assert.equal(f.docs.size,1);
+    const d=[...f.docs.values()][0];
+    const preview=await rpc('social_preview_post',{draftId:d._id,planId:d.plans[0].id},'read');
+    assert.equal(preview.status,200);assert.match(await preview.text(),/synthetic protected draft/);
+  }finally{await client.close();await lab.close();}
 });
