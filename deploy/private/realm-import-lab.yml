@@ -1,0 +1,6 @@
+# Copyright (c) 2026 Eduardo Yauri. All rights reserved.
+# CI-only candidate. Do not apply to a live stack without a reviewed backup.
+services:
+  keycloak:
+    volumes:
+      - ${LAB_DIR:?lab directory required}/public-fixture/smm-realm.json:/opt/keycloak/data/import/smm-realm.json:ro
