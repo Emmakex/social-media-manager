@@ -64,9 +64,11 @@ def verify():
                 return res.code, res.headers, res.read(262144).decode()
     op = session()
     status, _, body = send(op, ISSUER+"/.well-known/openid-configuration")
-    assert status == 200
+    print("Public realm discovery diagnostics:", json.dumps({"httpStatus":status,"jsonContentType":"application/json" in _.get("Content-Type","").lower()}),flush=True)
+    assert status == 200, "public realm discovery HTTP "+str(status)
     meta = json.loads(body)
-    assert meta["issuer"] == ISSUER
+    print("Public metadata checks:",json.dumps({"issuerMatches":meta.get("issuer")==ISSUER,"localhostIssuer":str(meta.get("issuer","")).startswith("https://localhost:"),"s256":"S256" in meta.get("code_challenge_methods_supported",[])}),flush=True)
+    assert meta["issuer"] == ISSUER, "public realm issuer mismatch"
     for field, suffix in (("authorization_endpoint","auth"),("token_endpoint","token"),
                           ("introspection_endpoint","token/introspect"),("revocation_endpoint","revoke")):
         assert meta[field] == ISSUER+"/protocol/openid-connect/"+suffix, "public endpoint mismatch: "+field
@@ -80,15 +82,15 @@ def verify():
     assert status == 200, "login form not available"
     form = Form()
     form.feed(body)
-    assert form.action
+    assert form.action, "missing owner login form"
     status, headers, _ = send(op, urllib.parse.urljoin(ISSUER+"/",form.action),
         {"username":owner["username"],"password":owner["password"],"credentialId":""})
-    assert status in (301,302,303,307,308)
+    assert status in (301,302,303,307,308), "owner login HTTP "+str(status)
     loc = urllib.parse.urlsplit(headers["Location"])
     cb = urllib.parse.urlsplit(CALLBACK)
-    assert (loc.scheme,loc.netloc,loc.path)==(cb.scheme,cb.netloc,cb.path)
+    assert (loc.scheme,loc.netloc,loc.path)==(cb.scheme,cb.netloc,cb.path), "exact callback mismatch"
     q = urllib.parse.parse_qs(loc.query)
-    assert q.get("state")==[state] and len(q.get("code",[]))==1
+    assert q.get("state")==[state] and len(q.get("code",[]))==1, "callback state/code mismatch"
     status, _, body = send(session(),meta["token_endpoint"],dict(grant_type="authorization_code",
         client_id=CLIENT,code=q["code"][0],code_verifier=verifier,redirect_uri=CALLBACK,resource=RESOURCE),
         (CLIENT,rp["clientSecret"]))
@@ -96,12 +98,12 @@ def verify():
     tokens=json.loads(body)
     def inspect(token):
         status, _, body = send(session(),meta["introspection_endpoint"],{"token":token},(rs["clientId"],rs["clientSecret"]))
-        assert status==200
+        assert status==200, "introspection HTTP "+str(status)
         c=json.loads(body)
         aud=c.get("aud")
-        assert c.get("active") is True and c.get("iss")==ISSUER and c.get("sub")==rs["subject"]
-        assert aud==RESOURCE or aud==[RESOURCE]
-        assert "social:read" in c.get("scope","").split() and "social:apply" not in c.get("scope","").split()
+        assert c.get("active") is True and c.get("iss")==ISSUER and c.get("sub")==rs["subject"], "token active/issuer/subject mismatch"
+        assert aud==RESOURCE or aud==[RESOURCE], "token audience mismatch"
+        assert "social:read" in c.get("scope","").split() and "social:apply" not in c.get("scope","").split(), "token scope mismatch"
     inspect(tokens["access_token"])
     print("PASS: generated owner and confidential client issue resource-bound read token",flush=True)
     status, _, body = send(session(),meta["token_endpoint"],dict(grant_type="refresh_token",client_id=CLIENT,

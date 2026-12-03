@@ -88,6 +88,11 @@ if [ "${SMM_PUBLIC_REALM_IMPORT:-}" = 1 ]; then
     sleep 2
   done
   test "$READY" = 1
+  for realm in smm smm-lab; do
+    COUNT="$("${COMPOSE[@]}" exec -T postgres psql -U smmidentity -d smmidentity -Atqc "SELECT count(*) FROM realm WHERE name='$realm';" )"
+    printf "realm[%s]=%s\n" "$realm" "$COUNT"
+    test "$COUNT" = 1 || { echo "Expected realm missing after import"; exit 1; }
+  done
   python3 scripts/public-realm-import-lab.py verify
   NODE_EXTRA_CA_CERTS="$WORK/tls.crt" python3 scripts/issuer-lab.py verify
   echo 'PASS: original private realm remains functional after second realm startup import'
