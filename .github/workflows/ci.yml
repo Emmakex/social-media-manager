@@ -40,7 +40,7 @@ jobs:
           SMM_MONGO_INTEGRATION: '1'
         run: npm run test:integration
   issuer-lab:
-    if: github.ref_name == 'feat/keycloak-issuer-lab' || github.head_ref == 'feat/keycloak-issuer-lab'
+    if: github.ref_name == 'feat/keycloak-issuer-lab' || github.head_ref == 'feat/keycloak-issuer-lab' || github.ref_name == 'feat/staging-real-e2e' || github.head_ref == 'feat/staging-real-e2e'
     runs-on: ubuntu-latest
     timeout-minutes: 10
     permissions:
@@ -53,5 +53,7 @@ jobs:
         with:
           node-version: '22.16.0'
       - run: npm ci --ignore-scripts --no-audit --no-fund
-      - name: Isolated Keycloak authorization code and resource test
+      - name: Isolated real issuer and persistent staging test
+        env:
+          SMM_STAGING_E2E: '1'
         run: bash scripts/issuer-lab.sh
