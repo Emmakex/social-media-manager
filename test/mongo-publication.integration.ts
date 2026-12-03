@@ -148,7 +148,7 @@ test('real Mongo approval ledger is exclusive across clients and retains receipt
     const claim=(await first.read(b.workspaceId,b.draftId,b._id))!.claimId!;
     await assert.rejects(second.finish(b,'wrong',{state:'accepted',providerId:'urn:li:share:123'},1002));
     await second.finish(b,claim,{state:'accepted',providerId:'urn:li:share:123'},1002);
-    await f.a.db(f.name).collection('publications').deleteOne({_id:f.draft._id});
+    await f.a.db(f.name).collection<Aggregate>('publications').deleteOne({_id:f.draft._id});
     const receipt=await first.read(b.workspaceId,b.draftId,b._id);
     assert.equal(receipt?.providerId,'urn:li:share:123');
     assert.equal(Object.hasOwn(receipt!,'text'),false);
