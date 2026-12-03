@@ -1,0 +1,9 @@
+# Phase 3L — generated realm startup import lab
+
+Copyright (c) 2026 Eduardo Yauri.
+
+Operator reports PUBLIC_REALM_PREPARED on OVH. The actual generated credentials remain exclusively on OVH. PR #18 passed 51 core tests and previous issuer integration (run 47144632384) and merged at 35e90033221fc9e97dfe6ec44824d8169c8383a6, exact tested tree 87b48f4adbefba010a8d7177bf48ee1a099a140a.
+
+This CI-only test imports the actual generator's fresh synthetic smm realm using the existing Keycloak startup import mechanism. An additive Compose override mounts only the new import file and recreates only the disposable Keycloak container. Existing PostgreSQL and MongoDB volumes are preserved during the test. The public-shaped realm is checked using loopback HTTPS with certificate validation and a fixed public Host; no requests are sent to the real domain or callback. Checks expected public metadata, exact callback, owner login, confidential exchange, strict issuer/audience/subject/scope introspection, refresh and refusal to reuse a revoked refresh token. The original private realm's complete integration is repeated after import. A refresh-token revocation check does not by itself prove instantaneous access-token revocation. No actual Caddy changes or external browser validation.
+
+Keycloak startup import skips existing realms: https://www.keycloak.org/server/importExport . Hostname behavior: https://www.keycloak.org/server/hostname . Production import remains pending CI and review of a verified PostgreSQL backup, exact realm absence, controlled recreation, file permissions, rollback and health checks. The current public files contain initial plaintext credentials: never commit or print them. The public endpoint requires a separate reviewed gateway enforcing resource and client restrictions and hiding admin, private realm and introspection routes. No public deployment authorized by this change.

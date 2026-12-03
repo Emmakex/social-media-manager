@@ -74,3 +74,21 @@ if [ "${SMM_PRIVATE_COMPOSE:-}" = 1 ]; then
   NODE_EXTRA_CA_CERTS="$WORK/tls.crt" python3 scripts/issuer-lab.py verify
   printf "PASS: Compose persistent identity stack authenticates after Keycloak restart\n"
 fi
+
+if [ "${SMM_PUBLIC_REALM_IMPORT:-}" = 1 ]; then
+  test "${SMM_PRIVATE_COMPOSE:-}" = 1
+  test "${SMM_CONFIDENTIAL_CLIENT:-}" != 1
+  python3 scripts/public-realm-import-lab.py prepare
+  IMPORT_COMPOSE=("${COMPOSE[@]}" --file deploy/private/realm-import-lab.yml)
+  "${IMPORT_COMPOSE[@]}" config --quiet
+  "${IMPORT_COMPOSE[@]}" up -d --no-deps --force-recreate keycloak
+  READY=0
+  for i in $(seq 1 90); do
+    if curl --silent --fail --max-time 2 --cacert "$WORK/tls.crt" 'https://localhost:18443/realms/smm-lab/.well-known/openid-configuration' >/dev/null; then READY=1; break; fi
+    sleep 2
+  done
+  test "$READY" = 1
+  python3 scripts/public-realm-import-lab.py verify
+  NODE_EXTRA_CA_CERTS="$WORK/tls.crt" python3 scripts/issuer-lab.py verify
+  echo 'PASS: original private realm remains functional after second realm startup import'
+fi
