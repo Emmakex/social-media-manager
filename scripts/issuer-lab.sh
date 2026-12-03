@@ -7,10 +7,11 @@ test "${RUNNER_ENVIRONMENT:-}" = github-hosted
 WORK="$(mktemp -d)"
 NAME="smm-issuer-lab-$(python3 -c 'import secrets; print(secrets.token_hex(8))')"
 PROXY_PID=""
+GATEWAY_PID=""
 MONGO_NAME="$NAME-mongo"
 export SMM_PRIVATE_DIR="$WORK"
 COMPOSE=(docker compose --project-name "$NAME" --file deploy/private/compose.yml)
-cleanup() { if [ -n "$PROXY_PID" ]; then kill "$PROXY_PID" 2>/dev/null || true; wait "$PROXY_PID" 2>/dev/null || true; fi; if [ "${SMM_PRIVATE_COMPOSE:-}" = 1 ]; then "${COMPOSE[@]}" down --volumes --remove-orphans >/dev/null 2>&1 || true; else docker rm -fv "$MONGO_NAME" >/dev/null 2>&1 || true; docker rm -fv "$NAME" >/dev/null 2>&1 || true; fi; rm -rf "$WORK"; }
+cleanup() { if [ -n "$GATEWAY_PID" ]; then kill "$GATEWAY_PID" 2>/dev/null || true; wait "$GATEWAY_PID" 2>/dev/null || true; fi; if [ -n "$PROXY_PID" ]; then kill "$PROXY_PID" 2>/dev/null || true; wait "$PROXY_PID" 2>/dev/null || true; fi; if [ "${SMM_PRIVATE_COMPOSE:-}" = 1 ]; then "${COMPOSE[@]}" down --volumes --remove-orphans >/dev/null 2>&1 || true; else docker rm -fv "$MONGO_NAME" >/dev/null 2>&1 || true; docker rm -fv "$NAME" >/dev/null 2>&1 || true; fi; rm -rf "$WORK"; }
 trap cleanup EXIT
 export LAB_DIR="$WORK"
 openssl req -x509 -newkey rsa:2048 -nodes -days 1 -subj '/CN=localhost' \
@@ -94,6 +95,20 @@ if [ "${SMM_PUBLIC_REALM_IMPORT:-}" = 1 ]; then
     test "$COUNT" = 1 || { echo "Expected realm missing after import"; exit 1; }
   done
   python3 scripts/public-realm-import-lab.py verify
+  if [ "${SMM_PUBLIC_GATEWAY:-}" = 1 ]; then
+    node --experimental-strip-types src/runtime/public-connection.ts "$WORK/public-fixture" "$WORK/tls.crt" &
+    GATEWAY_PID=$!
+    READY=0
+    for i in $(seq 1 30); do
+      if curl -fsS --max-time 2 -H "Host: social.kairoseth.com" http://127.0.0.1:18081/.well-known/oauth-protected-resource/mcp >/dev/null 2>&1; then READY=1; break; fi
+      sleep 1
+    done
+    test "$READY" = 1
+    python3 scripts/public-realm-import-lab.py gateway
+    kill "$GATEWAY_PID"
+    wait "$GATEWAY_PID"
+    GATEWAY_PID=""
+  fi
   NODE_EXTRA_CA_CERTS="$WORK/tls.crt" python3 scripts/issuer-lab.py verify
   echo 'PASS: original private realm remains functional after second realm startup import'
 fi

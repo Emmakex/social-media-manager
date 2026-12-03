@@ -29,6 +29,10 @@ class LocalTLS(urllib.request.HTTPSHandler):
         return self.do_open(lambda host, **kw: http.client.HTTPSConnection(
             "localhost", 18445, **kw), req, context=self._context)
 
+class LocalGateway(urllib.request.HTTPSHandler):
+    def https_open(self, req):
+        return self.do_open(lambda host, **kw: http.client.HTTPConnection('127.0.0.1',18081), req)
+
 class NoRedirect(urllib.request.HTTPRedirectHandler):
     def redirect_request(self, *args, **kwargs):
         return None
@@ -42,18 +46,19 @@ class Form(HTMLParser):
         if tag == "form" and d.get("id") == "kc-form-login":
             self.action = d.get("action")
 
-def verify():
+def verify(gateway=False):
     owner = json.loads((FIXTURE / "owner-login.json").read_text())
     rp = json.loads((FIXTURE / "chatgpt-client.json").read_text())
     rs = json.loads((FIXTURE / "resource.json").read_text())
     context = ssl.create_default_context(cafile=str(ROOT / "tls.crt"))
-    def session():
-        return urllib.request.build_opener(urllib.request.ProxyHandler({}), LocalTLS(context=context),
+    def session(direct=False):
+        handler = LocalGateway() if gateway and not direct else LocalTLS(context=context)
+        return urllib.request.build_opener(urllib.request.ProxyHandler({}), handler,
             urllib.request.HTTPCookieProcessor(http.cookiejar.CookieJar()), NoRedirect())
-    def send(op, url, fields=None, credentials=None):
+    def send(op, url, fields=None, credentials=None, direct=False):
         parsed = urllib.parse.urlsplit(url)
         assert parsed.scheme == "https" and parsed.netloc == "social.kairoseth.com" and parsed.path.startswith("/realms/smm/")
-        headers = {"Host": "localhost:18443"}
+        headers = {"Host": "localhost:18443" if not gateway or direct else "social.kairoseth.com"}
         if credentials:
             # OAuth client_secret_basic form-encodes each credential before joining.
             # In particular the resource client ID is an HTTPS URI containing a colon.
@@ -101,7 +106,7 @@ def verify():
     assert status==200, "token exchange failed"
     tokens=json.loads(body)
     def inspect(token):
-        status, _, body = send(session(),meta["introspection_endpoint"],{"token":token},(rs["clientId"],rs["clientSecret"]))
+        status, _, body = send(session(True),meta["introspection_endpoint"],{"token":token},(rs["clientId"],rs["clientSecret"]),direct=True)
         assert status==200, "introspection HTTP "+str(status)
         c=json.loads(body)
         aud=c.get("aud")
@@ -109,6 +114,25 @@ def verify():
         assert aud==RESOURCE or aud==[RESOURCE], "token audience mismatch"
         assert "social:read" in c.get("scope","").split() and "social:apply" not in c.get("scope","").split(), "token scope mismatch"
     inspect(tokens["access_token"])
+    if gateway:
+        def rpc(message,token=None):
+            c=http.client.HTTPConnection("127.0.0.1",18081,timeout=10)
+            headers={"Host":"social.kairoseth.com","Content-Type":"application/json","Accept":"application/json, text/event-stream","MCP-Protocol-Version":"2025-11-25"}
+            if token: headers["Authorization"]="Bearer "+token
+            c.request("POST","/mcp",json.dumps(message),headers)
+            r=c.getresponse(); status=r.status; data=r.read(65536); c.close()
+            return status,json.loads(data)
+        call={"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"social_get_status","arguments":{}}}
+        assert rpc(call)[0]==401, "anonymous MCP not blocked"
+        status, result=rpc(call,tokens["access_token"])
+        assert status==200 and result["result"]["structuredContent"]["publicationEnabled"] is False, "status tool failed"
+        call["params"]["name"]="social_apply_publish"
+        assert rpc(call,tokens["access_token"])[0]==403, "publication not blocked"
+        for path in ["/admin","/realms/smm-lab/.well-known/openid-configuration","/realms/smm/protocol/openid-connect/token/introspect"]:
+            c=http.client.HTTPConnection("127.0.0.1",18081,timeout=5)
+            c.request("GET",path,headers={"Host":"social.kairoseth.com"})
+            r=c.getresponse(); assert r.status==404; r.read(); c.close()
+        print("PASS: public-shaped gateway authenticates status and blocks publication, admin, private realm and introspection",flush=True)
     print("PASS: generated owner and confidential client issue resource-bound read token",flush=True)
     status, _, body = send(session(),meta["token_endpoint"],dict(grant_type="refresh_token",client_id=CLIENT,
         refresh_token=tokens["refresh_token"],resource=RESOURCE),(CLIENT,rp["clientSecret"]))
@@ -128,8 +152,8 @@ if __name__=="__main__":
         if sys.argv[1]=="prepare":
             write_private_package(FIXTURE,CALLBACK)
             (FIXTURE/"smm-realm.json").chmod(0o644)
-        elif sys.argv[1]=="verify":
-            verify()
+        elif sys.argv[1] in ("verify","gateway"):
+            verify(sys.argv[1]=="gateway")
         else:
             raise ValueError()
     except Exception as exc:
