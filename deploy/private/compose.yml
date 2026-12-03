@@ -1,0 +1,66 @@
+# Copyright (c) 2026 Eduardo Yauri. All rights reserved.
+# PRIVATE staging only. Do not attach this stack to the public edge network.
+services:
+  postgres:
+    image: postgres:17-alpine
+    env_file: ${SMM_PRIVATE_DIR:?private directory required}/postgres.env
+    volumes:
+      - identity-data:/var/lib/postgresql/data
+    networks: [identity]
+    mem_limit: 512m
+    cpus: 1
+    restart: unless-stopped
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U smmidentity -d smmidentity"]
+      interval: 3s
+      timeout: 3s
+      retries: 30
+    logging: &bounded-logs
+      driver: json-file
+      options: {max-size: "10m", max-file: "3"}
+  keycloak:
+    image: quay.io/keycloak/keycloak:26.8.2@sha256:7e66a96e4739239070aeaf72e4c5decf0f7f682cfc725b9f7ea2b336eaba38b3
+    env_file: ${SMM_PRIVATE_DIR:?private directory required}/keycloak.env
+    command:
+      - start
+      - --import-realm
+      - --features=resource-indicators
+      - --db=postgres
+      - --db-url-host=postgres
+      - --db-url-database=smmidentity
+      - --db-username=smmidentity
+      - --cache=local
+      - --hostname=https://localhost:18443
+      - --https-certificate-file=/lab/tls.crt
+      - --https-certificate-key-file=/lab/tls.key
+    depends_on:
+      postgres: {condition: service_healthy}
+    ports: ["127.0.0.1:18445:8443"]
+    volumes:
+      - ${SMM_PRIVATE_DIR}/realm.json:/opt/keycloak/data/import/realm.json:ro
+      - ${SMM_PRIVATE_DIR}/tls.crt:/lab/tls.crt:ro
+      - ${SMM_PRIVATE_DIR}/tls.key:/lab/tls.key:ro
+    networks: [identity]
+    mem_limit: 2048m
+    cpus: 2
+    restart: unless-stopped
+    logging: *bounded-logs
+  mongo:
+    image: mongo:8.0@sha256:9441accde1ef1963cd2c03f8b375d0e68fd0eec1ee087fb5735a4a688023e4f4
+    env_file: ${SMM_PRIVATE_DIR:?private directory required}/mongo.env
+    command: ["mongod", "--bind_ip_all", "--wiredTigerCacheSizeGB", "0.25"]
+    ports: ["127.0.0.1:27018:27017"]
+    volumes:
+      - publication-data:/data/db
+      - ${SMM_PRIVATE_DIR}/mongo-init.js:/docker-entrypoint-initdb.d/10-staging.js:ro
+    networks: [publications]
+    mem_limit: 1024m
+    cpus: 1
+    restart: unless-stopped
+    logging: *bounded-logs
+networks:
+  identity: {}
+  publications: {}
+volumes:
+  identity-data: {}
+  publication-data: {}

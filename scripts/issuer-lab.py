@@ -67,6 +67,12 @@ def prepare():
              "serviceAccountsEnabled": False, "defaultClientScopes": [], "optionalClientScopes": []}
         ]
     }
+    if os.environ.get("SMM_PRIVATE_COMPOSE") == "1":
+        password = secrets.token_hex(32)
+        (ROOT / "postgres.env").write_text("POSTGRES_USER=smmidentity\nPOSTGRES_DB=smmidentity\nPOSTGRES_PASSWORD="+password+"\n")
+        (ROOT / "keycloak.env").write_text("KC_DB_PASSWORD="+password+"\n")
+        for name in ("postgres.env", "keycloak.env"):
+            (ROOT / name).chmod(0o600)
     if STAGING:
         realm["clientScopes"].append({"name": "social:draft", "protocol": "openid-connect",
             "attributes": {"include.in.token.scope": "true"}})
