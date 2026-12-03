@@ -6,6 +6,7 @@ import { MongoClient } from 'mongodb';
 import { MongoPublicationStore } from '../src/storage/mongo-publication.ts';
 import type { Aggregate } from '../src/storage/mongo-publication.ts';
 import { assertDraftExpiry, expiringDraftStore, draftIndex, type ExpiringDraft } from '../src/storage/linkedin-draft-storage.ts';
+import { ApprovalLedger, mongoApprovalPort, type ApprovalRecord, type ApprovalBinding } from '../src/storage/linkedin-approval-ledger.ts';
 import { mongoCollectionPort } from '../src/storage/mongo-driver.ts';
 
 // Explicit opt-in; no supplied connection string or production access.
@@ -129,5 +130,29 @@ test('dedicated draft storage enforces index and expiration in actual Mongo',asy
     assert.equal((await store.read('smm-owner-workspace',p.draftId))?.text,'temporary synthetic text');
     now=p.plan.expiresAt;
     assert.equal(await store.read('smm-owner-workspace',p.draftId),null);
+  }finally{await f.close();}
+});
+
+test('real Mongo approval ledger is exclusive across clients and retains receipt independently of draft',async()=>{
+  const f=await fixture();
+  try{
+    const first=new ApprovalLedger(mongoApprovalPort(f.a.db(f.name).collection<ApprovalRecord>('approval_ledger')));
+    const second=new ApprovalLedger(mongoApprovalPort(f.b.db(f.name).collection<ApprovalRecord>('approval_ledger')));
+    const b:ApprovalBinding={_id:f.plan.id,draftId:f.draft._id,workspaceId:'workspace-a',accountId:'synthetic-account',hash:f.plan.hash,expiresAt:2000,approvedBy:'owner'};
+    await first.approve(b,1000);
+    await assert.rejects(second.approve(b,1001));
+    await assert.rejects(second.claim({...b,hash:'b'.repeat(64)},1001));
+    const results=await Promise.allSettled([first.claim(b,1001),second.claim(b,1001)]);
+    const winners=results.filter(x=>x.status==='fulfilled');
+    assert.equal(winners.length,1);
+    const claim=(await first.read(b.workspaceId,b.draftId,b._id))!.claimId!;
+    await assert.rejects(second.finish(b,'wrong',{state:'accepted',providerId:'urn:li:share:123'},1002));
+    await second.finish(b,claim,{state:'accepted',providerId:'urn:li:share:123'},1002);
+    await f.a.db(f.name).collection<Aggregate>('publications').deleteOne({_id:f.draft._id});
+    const receipt=await first.read(b.workspaceId,b.draftId,b._id);
+    assert.equal(receipt?.providerId,'urn:li:share:123');
+    assert.equal(Object.hasOwn(receipt!,'text'),false);
+    await assert.rejects(first.claim(b,1003));
+    assert.equal(await first.read('workspace-b',b.draftId,b._id),null);
   }finally{await f.close();}
 });
