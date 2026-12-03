@@ -5,7 +5,7 @@ import { publicationPlanHash, type MongoPublicationStore, type StoredPlan } from
 const workspace='smm-owner-workspace',actor='smm-owner';
 const validId=(s:string)=>/^[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/.test(s);
 const validText=(s:string)=>typeof s==='string'&&!!s.trim()&&Array.from(s).length<=3000&&!/[\p{Cf}\p{Cs}\x00-\x08\x0b-\x1f\x7f-\x9f]/u.test(s);
-type Dependencies={store:Pick<MongoPublicationStore,'createPlanned'|'read'>;resolveAccount:()=>Promise<string>;now?:()=>number};
+type Dependencies={store:Pick<MongoPublicationStore,'createPlanned'|'read'>;resolveAccount:()=>Promise<string>;now?:()=>number;ownerReview?:boolean};
 export class LinkedInDraftService {
   #deps:Dependencies;
   constructor(deps:Dependencies){this.#deps=deps;}
@@ -16,7 +16,8 @@ export class LinkedInDraftService {
     if(!validId(draftId)||!validId(p.id)||!validText(p.text)||p.visibility!=='PUBLIC'||p.revision!==1||p.state!=='planned'||
       !Number.isSafeInteger(p.expiresAt)||p.hash!==publicationPlanHash(workspace,draftId,p))throw Error('invalid plan');
     return {draftId,planId:p.id,account:'linkedin-personal',text:p.text,visibility:p.visibility,expiresAt:p.expiresAt,hash:p.hash,
-      state:p.expiresAt<=this.#now()?'expired':'planned',publicationEnabled:false,approvalRequired:true};
+      state:p.expiresAt<=this.#now()?'expired':'planned',publicationEnabled:false,approvalRequired:true,
+      ...(this.#deps.ownerReview?{approvalUrl:'https://social.kairoseth.com/owner/review?draftId='+draftId+'&planId='+p.id}:{})};
   }
   async create(c:Context,text:string){
     this.#check(c);if(!validText(text))throw Error('invalid text');

@@ -12,6 +12,11 @@ import { McpResourcePolicy } from '../auth/mcp-resource.ts';
 import { startOAuthHttpLab } from '../mcp/oauth-http-lab.ts';
 import { LinkedInDraftService } from '../service/linkedin-drafts.ts';
 import { connectDraftStorage,parseDraftDatabaseUri } from '../storage/linkedin-draft-storage.ts';
+import { LinkedInApprovalService } from '../service/linkedin-approval.ts';
+import { connectReviewLedger,parseReviewDatabaseUri } from '../storage/linkedin-review-storage.ts';
+import { OwnerSessions,parseOwnerVerifier,verifyOwnerPassword } from './owner-session.ts';
+import { OwnerWeb } from './owner-web.ts';
+import { dispatchOwner,isOwnerRoute,stripOwnerCookie } from './owner-ingress.ts';
 import type { PublicationService } from '../service/publication-service.ts';
 import { origin,issuer,resource,clientId,validCallback,selectRoute,validOAuthForm,authorizationMetadata,introspectionPath,type ConnectionMode } from './connection-routing.ts';
 type Config={resource:string;issuer:string;clientId:string;clientSecret:string;subject:string;actorId:string;workspaceId:string};
@@ -57,6 +62,12 @@ export function parseDraftConnectionConfig(v:unknown,now=Date.now()){
 async function readDraftConnectionConfig(dir:string){
   return parseDraftConnectionConfig(await privateJson(join(dir,'drafts.json')));
 }
+export function parseOwnerReviewConfig(v:unknown){
+  if(!v||typeof v!=='object'||Array.isArray(v))throw Error('invalid owner review configuration');
+  const o=v as Record<string,unknown>;
+  if(Object.keys(o).length!==4||o.mode!=='owner-review'||o.publicationEnabled!==false)throw Error('invalid owner review configuration');
+  return Object.freeze({mongoUri:parseReviewDatabaseUri(o.mongoUri),verifier:parseOwnerVerifier(o.verifier)});
+}
 const publicHost=new URL(origin).host;
 const upstreamHost='localhost:18443';
 const maxBody=65536;
@@ -72,7 +83,8 @@ async function body(req:IncomingMessage){
   for await(const part of req){const b=Buffer.from(part);size+=b.length;if(size>maxBody)throw Error('body limit');chunks.push(b);}
   return Buffer.concat(chunks);
 }
-export async function startPublicConnection(dir:string,caPath:string,port=18081,mode:ConnectionMode='status'){
+export async function startPublicConnection(dir:string,caPath:string,port=18081,mode:ConnectionMode='status',ownerReview=false){
+  if(ownerReview&&mode!=='drafts')throw Error('owner review requires draft mode');
   if(mode!=='status'&&mode!=='drafts')throw Error('invalid connection mode');
   if(!Number.isInteger(port)||port<0||port>65535)throw Error('invalid port');
   const {cfg,callback}=await readConnectionConfig(dir);
@@ -99,21 +111,35 @@ export async function startPublicConnection(dir:string,caPath:string,port=18081,
   // No LinkedIn credentials or transport in this runtime. Owner-local provisioning records only the account binding and expiry.
   const draftConfig=mode==='drafts'?await readDraftConnectionConfig(dir):undefined;
   const db=draftConfig?await connectDraftStorage(draftConfig.mongoUri):undefined;
-  const linkedInDrafts=db&&draftConfig?new LinkedInDraftService({store:db.store,resolveAccount:async()=>{
+  const resolveAccount=async()=>{
+    if(!draftConfig)throw Error('no account binding');
     const current=await readDraftConnectionConfig(dir);
     if(current.mongoUri!==draftConfig.mongoUri||current.accountId!==draftConfig.accountId||
       current.accountExpiresAt!==draftConfig.accountExpiresAt)throw Error('draft configuration changed');
     return current.accountId;
-  }}):undefined;
+  };
+  const linkedInDrafts=db?new LinkedInDraftService({store:db.store,resolveAccount,ownerReview}):undefined;
+  let reviewDb:Awaited<ReturnType<typeof connectReviewLedger>>|undefined;
+  let web:OwnerWeb|undefined;
+  try{
+    if(ownerReview){
+      if(!db)throw Error('draft storage required');
+      const config=parseOwnerReviewConfig(await privateJson(join(dir,'owner-review.json')));
+      reviewDb=await connectReviewLedger(config.mongoUri);
+      const service=new LinkedInApprovalService({drafts:db.store,ledger:reviewDb.ledger,resolveAccount,submit:async()=>{throw Error('provider submission disabled');}});
+      web=new OwnerWeb(new OwnerSessions(p=>verifyOwnerPassword(config.verifier,p)),service);
+    }
+  }catch(e){try{await reviewDb?.close();}finally{await db?.close();}throw e;}
   let inner:Awaited<ReturnType<typeof startOAuthHttpLab>>;
   try{inner=await startOAuthHttpLab(forbidden,policy,{connectionOnly:mode==='status',draftOnly:true,linkedInDrafts});}
-  catch(e){await db?.close();throw e;}
+  catch(e){try{await reviewDb?.close();}finally{await db?.close();}throw e;}
   let active=0;
   const server=createServer({requestTimeout:10000,maxHeaderSize:16384},(req,res)=>{
     if(active>=24){reply(res,503,'busy');return;}
     active++;res.once('close',()=>active--);
     void (async()=>{
       if(req.socket.remoteAddress!=='127.0.0.1'||req.headers.host!==publicHost){reply(res,403,'forbidden');return;}
+      if(web&&isOwnerRoute(req.method??'',req.url??'')){await dispatchOwner(req,res,web);return;}
       const route=selectRoute(req.method??'',req.url??'',callback,mode);
       if(!route){reply(res,404,'not_found');return;}
       if(route.target==='metadata'){
@@ -130,6 +156,9 @@ export async function startPublicConnection(dir:string,caPath:string,port=18081,
       }
       const mcp=route.target==='mcp';
       const headers=copyHeaders(req.headers,acceptedHeaders.filter(h=>!mcp||!['cookie','referer'].includes(h)));
+      // Never forward the independent owner browser session to the issuer or MCP.
+      const cookie=stripOwnerCookie(typeof headers.cookie==='string'?headers.cookie:undefined);
+      if(cookie)headers.cookie=cookie;else delete headers.cookie;
       headers.host=mcp?inner.url.host:upstreamHost;
       if(data.length||req.method==='POST')headers['content-length']=String(data.length);
       const opts={method:req.method,path:route.path,headers};
@@ -148,15 +177,16 @@ export async function startPublicConnection(dir:string,caPath:string,port=18081,
   });
   server.headersTimeout=5000;
   try{await new Promise<void>((ok,fail)=>{server.once('error',fail);server.listen(port,'127.0.0.1',()=>{server.off('error',fail);ok();});});}
-  catch(e){try{await inner.close();}finally{await db?.close();}throw e;}
+  catch(e){try{await inner.close();}finally{try{await reviewDb?.close();}finally{await db?.close();}}throw e;}
   const addr=server.address();if(!addr||typeof addr==='string')throw Error('bind failed');
-  return {port:addr.port,close:async()=>{const closing=new Promise<void>((ok,fail)=>server.close(e=>e?fail(e):ok()));server.closeAllConnections();try{await closing;}finally{try{await inner.close();}finally{await db?.close();}}}};
+  return {port:addr.port,close:async()=>{const closing=new Promise<void>((ok,fail)=>server.close(e=>e?fail(e):ok()));server.closeAllConnections();try{await closing;}finally{try{await inner.close();}finally{try{await reviewDb?.close();}finally{await db?.close();}}}}};
 }
 async function main(){
-  if(process.getuid?.()===0||!(process.argv.length===4||(process.argv.length===5&&process.argv[4]==='--drafts')))throw Error('run as unprivileged operator with private directory and CA');
-  const mode=process.argv[4]==='--drafts'?'drafts':'status';
-  const app=await startPublicConnection(process.argv[2],process.argv[3],18081,mode);
-  console.log('PUBLIC_CONNECTION_LOOPBACK_READY: 127.0.0.1:'+app.port+'; mode='+mode+'; publication disabled');
+  if(process.getuid?.()===0||!(process.argv.length===4||(process.argv.length===5&&['--drafts','--owner-review'].includes(process.argv[4]))))throw Error('run as unprivileged operator with private directory and CA');
+  const ownerReview=process.argv[4]==='--owner-review';
+  const mode=process.argv[4]==='--drafts'||ownerReview?'drafts':'status';
+  const app=await startPublicConnection(process.argv[2],process.argv[3],18081,mode,ownerReview);
+  console.log('PUBLIC_CONNECTION_LOOPBACK_READY: 127.0.0.1:'+app.port+'; mode='+mode+'; owner review='+ownerReview+'; publication disabled');
   let closing=false;const stop=()=>{if(closing)return;closing=true;void app.close().catch(()=>{process.exitCode=1;});};
   process.on('SIGTERM',stop);process.on('SIGINT',stop);
 }
