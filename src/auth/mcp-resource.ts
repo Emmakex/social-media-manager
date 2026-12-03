@@ -18,6 +18,7 @@ type Dependencies = {
   introspect:(token:string)=>Promise<unknown>;
   resolveBinding:(issuer:string,subject:string)=>Promise<Binding|null>;
   now?:()=>number;
+  draftOnly?:boolean;
 };
 type Failure = {ok:false;status:401|403;challenge:string};
 type Success = {ok:true;context:Context;scopes:readonly string[]};
@@ -47,7 +48,7 @@ export class McpResourcePolicy {
     return {
       resource:this.#cfg.resource,
       authorization_servers:[this.#cfg.issuer],
-      scopes_supported:[...new Set(Object.values(toolScopes))],
+      scopes_supported:[...new Set(Object.values(toolScopes))].filter(s=>!this.#deps.draftOnly||s!=='social:apply'),
       bearer_methods_supported:['header']
     };
   }
@@ -57,6 +58,7 @@ export class McpResourcePolicy {
   }
   async authorize(header:string|undefined,tool?:string):Promise<Success|Failure>{
     // Initialization/discovery calls have no tool scope but still require a valid identity.
+    if(tool==='social_apply_publish'&&this.#deps.draftOnly)return this.#deny(403);
     if(tool!==undefined&&!Object.hasOwn(toolScopes,tool))return this.#deny(403);
     const required=tool===undefined?undefined:toolScopes[tool as keyof typeof toolScopes];
     if(typeof header!=='string'||header.length>8192||!/^Bearer [A-Za-z0-9._~+\/-]+=*$/i.test(header))return this.#deny(401);
