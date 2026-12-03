@@ -1,5 +1,5 @@
 // Copyright (c) 2026 Eduardo Yauri. All rights reserved.
-// Real end-to-end subprocess test in disposable CI only.
+// Real end-to-end subprocess test in CI or guarded private synthetic staging.
 import assert from 'node:assert/strict';
 import { spawn, type ChildProcess } from 'node:child_process';
 import { once } from 'node:events';
@@ -7,7 +7,8 @@ import { join } from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
 import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { StreamableHTTPClientTransport } from '@modelcontextprotocol/sdk/client/streamableHttp.js';
-if(process.env.GITHUB_ACTIONS!=='true'||process.env.RUNNER_ENVIRONMENT!=='github-hosted'||!process.env.LAB_DIR)throw Error('CI only');
+import { assertSyntheticSmokeEnvironment } from './private-smoke-guard.ts';
+const lab=await assertSyntheticSmokeEnvironment();
 const chunks:Buffer[]=[];
 for await(const chunk of process.stdin)chunks.push(Buffer.from(chunk));
 const {token}=JSON.parse(Buffer.concat(chunks).toString('utf8')) as {token:string};
@@ -30,7 +31,7 @@ async function stop(){
   }
 }
 async function start(){
-  child=spawn(process.execPath,['--experimental-strip-types','src/runtime/staging.ts',join(process.env.LAB_DIR!,'staging.json')],{stdio:['ignore','ignore','ignore']});
+  child=spawn(process.execPath,['--experimental-strip-types','src/runtime/staging.ts',join(lab,'staging.json')],{stdio:['ignore','ignore','ignore']});
   let ready=false;
   for(let i=0;i<60;i++){
     if(child.exitCode!==null||child.signalCode!==null)throw Error('staging startup failed');
@@ -60,7 +61,7 @@ try{
   await start();
   assert.equal((await raw('social_create_draft',{text:'blocked'})).status,401);
   assert.equal((await raw('social_create_draft',{text:'blocked'},'invalid-token')).status,401);
-  const text='Synthetic persistent draft — CI only';
+  const text='Synthetic persistent draft — private verification only';
   const d=await call('social_create_draft',{text});
   assert.ok(typeof d.draftId==='string');
   const draftId=d.draftId;

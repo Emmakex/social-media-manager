@@ -1,14 +1,15 @@
 // Copyright (c) 2026 Eduardo Yauri. All rights reserved.
-// Disposable CI-only TLS ingress. Not a general purpose or production reverse proxy.
+// Disposable CI or explicitly guarded private synthetic smoke ingress. Never public.
 import { createServer, request } from 'node:https';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import type { IncomingHttpHeaders } from 'node:http';
 import { checkAuthorizationEntry } from '../src/auth/authorization-entry.ts';
 
-if(process.env.GITHUB_ACTIONS!=='true'||process.env.RUNNER_ENVIRONMENT!=='github-hosted'||!process.env.LAB_DIR)throw Error('CI lab only');
-const cert=readFileSync(join(process.env.LAB_DIR,'tls.crt'));
-const key=readFileSync(join(process.env.LAB_DIR,'tls.key'));
+import { assertSyntheticSmokeEnvironment } from './private-smoke-guard.ts';
+const lab=await assertSyntheticSmokeEnvironment();
+const cert=readFileSync(join(lab,'tls.crt'));
+const key=readFileSync(join(lab,'tls.key'));
 const issuer='https://localhost:18443';
 const base='/realms/smm-lab';
 const authorization=base+'/protocol/openid-connect/auth';
