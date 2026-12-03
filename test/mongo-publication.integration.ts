@@ -5,6 +5,7 @@ import { randomUUID } from 'node:crypto';
 import { MongoClient } from 'mongodb';
 import { MongoPublicationStore } from '../src/storage/mongo-publication.ts';
 import type { Aggregate } from '../src/storage/mongo-publication.ts';
+import { assertDraftExpiry, expiringDraftStore, draftIndex, type ExpiringDraft } from '../src/storage/linkedin-draft-storage.ts';
 import { mongoCollectionPort } from '../src/storage/mongo-driver.ts';
 
 // Explicit opt-in; no supplied connection string or production access.
@@ -112,5 +113,21 @@ test('real Mongo atomic draft preview is durable and workspace-bound',async()=>{
     assert.deepEqual(saved?.plans[0],p.plan);
     assert.equal(p.plan.state,'planned');
     assert.equal(await f.second.read('workspace-b',p.draftId),null);
+  }finally{await f.close();}
+});
+
+test('dedicated draft storage enforces index and expiration in actual Mongo',async()=>{
+  const f=await fixture();
+  try{
+    const c=f.a.db(f.name).collection<ExpiringDraft>('ephemeral_drafts');
+    await c.createIndex({purgeAt:1},{name:draftIndex,expireAfterSeconds:0});
+    await assertDraftExpiry(c);
+    let now=Date.now();
+    const store=expiringDraftStore(c,()=>now);
+    const p=await store.createPlanned('smm-owner-workspace','synthetic-account','temporary synthetic text',now);
+    assert.equal((await c.findOne({_id:p.draftId}))?.purgeAt.getTime(),p.plan.expiresAt);
+    assert.equal((await store.read('smm-owner-workspace',p.draftId))?.text,'temporary synthetic text');
+    now=p.plan.expiresAt;
+    assert.equal(await store.read('smm-owner-workspace',p.draftId),null);
   }finally{await f.close();}
 });
