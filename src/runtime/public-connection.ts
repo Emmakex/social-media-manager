@@ -83,7 +83,7 @@ export async function startPublicConnection(dir:string,caPath:string,port=18081)
   const forbidden=new Proxy({} as PublicationService,{get(){throw Error('publication service inaccessible');}});
   const inner=await startOAuthHttpLab(forbidden,policy,{connectionOnly:true,draftOnly:true});
   let active=0;
-  const server=createServer({requestTimeout:10000,headersTimeout:5000,maxHeaderSize:16384},(req,res)=>{
+  const server=createServer({requestTimeout:10000,maxHeaderSize:16384},(req,res)=>{
     if(active>=24){reply(res,503,'busy');return;}
     active++;res.once('close',()=>active--);
     void (async()=>{
@@ -120,6 +120,7 @@ export async function startPublicConnection(dir:string,caPath:string,port=18081)
       res.once('close',()=>r.destroy());r.end(data);
     })().catch(()=>{if(!res.headersSent&&!res.destroyed)reply(res,400,'invalid_request');else res.destroy();});
   });
+  server.headersTimeout=5000;
   try{await new Promise<void>((ok,fail)=>{server.once('error',fail);server.listen(port,'127.0.0.1',()=>{server.off('error',fail);ok();});});}
   catch(e){await inner.close();throw e;}
   const addr=server.address();if(!addr||typeof addr==='string')throw Error('bind failed');
