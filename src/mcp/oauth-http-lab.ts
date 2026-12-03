@@ -3,6 +3,7 @@
 import { createServer, type IncomingMessage, type ServerResponse } from 'node:http';
 import { StreamableHTTPServerTransport } from '@modelcontextprotocol/sdk/server/streamableHttp.js';
 import { buildMockMcpServer } from './http-lab.ts';
+import { buildConnectionStatusServer } from './connection-status.ts';
 import { McpResourcePolicy } from '../auth/mcp-resource.ts';
 import type { PublicationService } from '../service/publication-service.ts';
 
@@ -22,10 +23,11 @@ async function parse(req:IncomingMessage){
   return JSON.parse(Buffer.concat(chunks).toString('utf8')) as unknown;
 }
 const permitted=new Set(['initialize','notifications/initialized','ping','tools/list','tools/call']);
-export async function startOAuthHttpLab(service:PublicationService,policy:McpResourcePolicy,options:Readonly<{port?:number;draftOnly?:boolean}>={}){
+export async function startOAuthHttpLab(service:PublicationService,policy:McpResourcePolicy,options:Readonly<{port?:number;draftOnly?:boolean;connectionOnly?:boolean}>={}){
   const port=options.port??0;
   if(!Number.isInteger(port)||port<0||port>65535)throw Error('invalid port');
   const draftOnly=options.draftOnly===true;
+  const connectionOnly=options.connectionOnly===true;
   let host='';
   const metadataPath=new URL(policy.metadataUrl).pathname;
   const server=createServer({requestTimeout:10000},(req,res)=>{
@@ -57,11 +59,12 @@ export async function startOAuthHttpLab(service:PublicationService,policy:McpRes
       if(msg.method==='tools/call'){
         if(!object(msg.params)||typeof msg.params.name!=='string'){send(res,400,{error:'Invalid tool call'});return;}
         tool=msg.params.name;
+        if(connectionOnly&&tool!=='social_get_status'){send(res,403,{error:'Read-only connection check'});return;}
         if(draftOnly&&tool==='social_apply_publish'){send(res,403,{error:'Publication disabled'});return;}
       }
       const result=await policy.authorize(req.headers.authorization,tool);
       if(!result.ok){deny(result);return;}
-      const mcp=buildMockMcpServer(service,result.context,!draftOnly);
+      const mcp=connectionOnly?buildConnectionStatusServer():buildMockMcpServer(service,result.context,!draftOnly);
       const transport=new StreamableHTTPServerTransport({sessionIdGenerator:undefined,enableJsonResponse:true});
       const close=()=>{void mcp.close().catch(()=>{});};
       res.once('close',close);

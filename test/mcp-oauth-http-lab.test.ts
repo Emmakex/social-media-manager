@@ -10,13 +10,13 @@ import { PublicationService } from '../src/service/publication-service.ts';
 
 const cfg={resource:'https://social.example.test/mcp',issuer:'https://identity.example.test/'};
 const now=1700000000000;
-async function fixture(draftOnly=false){
+async function fixture(draftOnly=false,connectionOnly=false){
   let active=true,creates=0,submits=0;
   const introspect=createIntrospector({endpoint:'https://identity.example.test/introspect',clientId:'synthetic',clientSecret:'synthetic-secret'},async(_url,init)=>{
     const token=new URLSearchParams(String(init?.body)).get('token');
     return Response.json({active:active&&token==='synthetic-token',iss:cfg.issuer,sub:'synthetic-subject',aud:cfg.resource,exp:now/1000+60,scope:draftOnly?'social:draft social:read social:apply':'social:draft social:read'});
   });
-  const policy=new McpResourcePolicy(cfg,{introspect,resolveBinding:async()=>({actorId:'server-actor',workspaceId:'server-workspace',enabled:true}),now:()=>now,draftOnly});
+  const policy=new McpResourcePolicy(cfg,{introspect,resolveBinding:async()=>({actorId:'server-actor',workspaceId:'server-workspace',enabled:true}),now:()=>now,draftOnly,connectionOnly});
   const service=new PublicationService({
     role:async(w,a)=>w==='server-workspace'&&a==='server-actor'?'owner':null,
     account:async()=>null,
@@ -31,7 +31,7 @@ async function fixture(draftOnly=false){
     submitMock:async()=>{submits++;return {state:'accepted',providerId:'mock:receipt'};},
     now:()=>now
   });
-  const lab=await startOAuthHttpLab(service,policy,{draftOnly});
+  const lab=await startOAuthHttpLab(service,policy,{draftOnly,connectionOnly});
   return {...lab,disable:()=>{active=false;},creates:()=>creates,submits:()=>submits};
 }
 const bearer='Bearer synthetic-token';
@@ -95,5 +95,29 @@ test('staging draft-only mode hides and blocks apply even with apply scope',asyn
     const r=await client.callTool({name:'social_create_draft',arguments:{text:'staging draft'}});
     assert.notEqual(r.isError,true);
     assert.equal(f.creates(),1);
+  }finally{await client.close();await f.close();}
+});
+
+test('connection-only mode exposes just a harmless authenticated status tool',async()=>{
+  const f=await fixture(true,true);
+  const client=new Client({name:'connection-check-client',version:'0.1.0'});
+  try{
+    await client.connect(new StreamableHTTPClientTransport(f.url,{requestInit:{headers:{authorization:bearer}}}));
+    const tools=(await client.listTools()).tools;
+    assert.deepEqual(tools.map(t=>t.name),['social_get_status']);
+    assert.equal(tools[0].annotations?.readOnlyHint,true);
+    const result=await client.callTool({name:'social_get_status',arguments:{}});
+    assert.notEqual(result.isError,true);
+    assert.deepEqual(result.structuredContent,{service:'social-media-manager',mode:'connection-check',publicationEnabled:false});
+    const m=await (await fetch(f.metadataUrl)).json() as {scopes_supported:string[]};
+    assert.deepEqual(m.scopes_supported,['social:read']);
+    for(const name of ['social_create_draft','social_plan_publish','social_preview_post','social_apply_publish','social_get_receipt']){
+      assert.equal((await rpc(f.url,call(name,{}),bearer)).status,403);
+    }
+    assert.equal((await rpc(f.url,call('social_get_status',{}))).status,401);
+    f.disable();
+    assert.equal((await rpc(f.url,call('social_get_status',{}),bearer)).status,401);
+    assert.equal(f.creates(),0);
+    assert.equal(f.submits(),0);
   }finally{await client.close();await f.close();}
 });
