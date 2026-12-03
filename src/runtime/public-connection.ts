@@ -50,7 +50,7 @@ export function parseDraftConnectionConfig(v:unknown,now=Date.now()){
   const o=v as Record<string,unknown>;
   if(Object.keys(o).length!==5||o.mode!=='drafts'||o.publicationEnabled!==false||
      typeof o.accountId!=='string'||!/^linkedin-personal:[a-f0-9]{64}$/.test(o.accountId)||
-     typeof o.accountExpiresAt!=='number'||!Number.isSafeInteger(o.accountExpiresAt)||o.accountExpiresAt<=Math.floor(now()/1000)+60)
+     typeof o.accountExpiresAt!=='number'||!Number.isSafeInteger(o.accountExpiresAt)||o.accountExpiresAt<=Math.floor(now/1000)+60)
     throw Error('invalid or expired draft binding');
   return Object.freeze({mongoUri:parseDraftDatabaseUri(o.mongoUri),accountId:o.accountId,accountExpiresAt:o.accountExpiresAt});
 }
