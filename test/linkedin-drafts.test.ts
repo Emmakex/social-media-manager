@@ -1,0 +1,49 @@
+// Copyright (c) 2026 Eduardo Yauri. All rights reserved.
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { MongoPublicationStore, type Aggregate, type CollectionPort } from '../src/storage/mongo-publication.ts';
+import { LinkedInDraftService } from '../src/service/linkedin-drafts.ts';
+import { buildLinkedInDraftServer } from '../src/mcp/linkedin-draft-tools.ts';
+import { McpResourcePolicy } from '../src/auth/mcp-resource.ts';
+import { Client } from '@modelcontextprotocol/sdk/client/index.js';
+import { InMemoryTransport } from '@modelcontextprotocol/sdk/inMemory.js';
+import type { Context } from '../src/service/publication-service.ts';
+const ctx:Context={actorId:'smm-owner',workspaceId:'smm-owner-workspace',channel:'mcp'};
+function fixture(){
+  const docs=new Map<string,Aggregate>();let now=1000,account='linkedin-personal:'+'a'.repeat(64);
+  const collection:CollectionPort={insertOne:async(d)=>{docs.set(d._id,structuredClone(d));},findOne:async(f)=>{const d=docs.get(String(f._id));return d&&d.workspaceId===f.workspaceId?structuredClone(d):null;},updateOne:async()=>{throw Error('draft path must not update');}};
+  const store=new MongoPublicationStore(collection);
+  const service=new LinkedInDraftService({store,resolveAccount:async()=>account,now:()=>now});
+  return {docs,service,advance:()=>{now+=900000;},change:()=>{account='linkedin-personal:'+'b'.repeat(64);}};
+}
+test('real draft atomically stores exact preview; credentials and account fingerprint are not returned',async()=>{
+  const f=fixture();const text='Hola\n\n'+ 'https://'+'example.com\n#MCP';
+  const p=await f.service.create(ctx,text);
+  assert.equal(p.text,text);assert.equal(p.publicationEnabled,false);assert.equal(p.approvalRequired,true);assert.equal(p.account,'linkedin-personal');assert.equal(JSON.stringify(p).includes('a'.repeat(64)),false);
+  assert.equal(f.docs.size,1);assert.deepEqual(await f.service.preview(ctx,p.draftId,p.planId),p);
+  f.advance();assert.equal((await f.service.preview(ctx,p.draftId,p.planId)).state,'expired');
+});
+test('draft rejects other identities, malformed text, changed account and tampered stored text',async()=>{
+  const f=fixture();await assert.rejects(f.service.create({...ctx,actorId:'other'},'x'));await assert.rejects(f.service.create({...ctx,workspaceId:'other'},'x'));await assert.rejects(f.service.create(ctx,'x\u202e'));await assert.rejects(f.service.create(ctx,'x'.repeat(3001)));
+  assert.equal(f.docs.size,0);
+  const p=await f.service.create(ctx,'original');const d=f.docs.get(p.draftId)!;d.text='altered';d.plans[0].text='altered';
+  await assert.rejects(f.service.preview(ctx,p.draftId,p.planId));d.text='original';d.plans[0].text='original';f.change();await assert.rejects(f.service.preview(ctx,p.draftId,p.planId));
+});
+test('SDK exposes only draft and preview, rejects injected fields, no apply or approval',async()=>{
+  const f=fixture(),server=buildLinkedInDraftServer(f.service,ctx),client=new Client({name:'test',version:'1'});
+  const [a,b]=InMemoryTransport.createLinkedPair();
+  try{await server.connect(a);await client.connect(b);
+    const list=await client.listTools();assert.deepEqual(list.tools.map(t=>t.name).sort(),['social_create_draft','social_preview_post']);
+    const bad=await client.callTool({name:'social_create_draft',arguments:{text:'hello',actorId:'other'}});assert.equal(bad.isError,true);assert.equal(f.docs.size,0);
+    const good=await client.callTool({name:'social_create_draft',arguments:{text:'hello'}});assert.notEqual(good.isError,true);assert.equal(f.docs.size,1);
+  }finally{await client.close();await server.close();}
+});
+test('draft OAuth policy keeps read and write scopes distinct and blocks apply even with broad token',async()=>{
+  const resource='https://example.com/mcp',issuer='https://example.com/issuer';let scope='social:read';
+  const policy=new McpResourcePolicy({resource,issuer},{draftOnly:true,linkedInDraftOnly:true,now:()=>1000,introspect:async()=>({active:true,iss:issuer,aud:resource,sub:'subject',exp:100,scope}),resolveBinding:async()=>({...ctx,enabled:true})});
+  assert.equal((await policy.authorize('Bearer token','social_create_draft')).ok,false);
+  assert.equal((await policy.authorize('Bearer token','social_preview_post')).ok,true);
+  scope='social:read social:draft social:apply';assert.equal((await policy.authorize('Bearer token','social_create_draft')).ok,true);
+  assert.equal((await policy.authorize('Bearer token','social_apply_publish')).ok,false);assert.equal((await policy.authorize('Bearer token','social_get_receipt')).ok,false);
+  assert.deepEqual(policy.metadata().scopes_supported.sort(),['social:draft','social:read']);
+});
