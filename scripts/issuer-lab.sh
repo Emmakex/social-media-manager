@@ -8,7 +8,9 @@ WORK="$(mktemp -d)"
 NAME="smm-issuer-lab-$(python3 -c 'import secrets; print(secrets.token_hex(8))')"
 PROXY_PID=""
 MONGO_NAME="$NAME-mongo"
-cleanup() { if [ -n "$PROXY_PID" ]; then kill "$PROXY_PID" 2>/dev/null || true; wait "$PROXY_PID" 2>/dev/null || true; fi; docker rm -fv "$MONGO_NAME" >/dev/null 2>&1 || true; docker rm -fv "$NAME" >/dev/null 2>&1 || true; rm -rf "$WORK"; }
+export SMM_PRIVATE_DIR="$WORK"
+COMPOSE=(docker compose --project-name "$NAME" --file deploy/private/compose.yml)
+cleanup() { if [ -n "$PROXY_PID" ]; then kill "$PROXY_PID" 2>/dev/null || true; wait "$PROXY_PID" 2>/dev/null || true; fi; if [ "${SMM_PRIVATE_COMPOSE:-}" = 1 ]; then "${COMPOSE[@]}" down --volumes --remove-orphans >/dev/null 2>&1 || true; else docker rm -fv "$MONGO_NAME" >/dev/null 2>&1 || true; docker rm -fv "$NAME" >/dev/null 2>&1 || true; fi; rm -rf "$WORK"; }
 trap cleanup EXIT
 export LAB_DIR="$WORK"
 openssl req -x509 -newkey rsa:2048 -nodes -days 1 -subj '/CN=localhost' \
@@ -18,6 +20,12 @@ python3 scripts/issuer-lab.py prepare
 # Files contain only generated disposable test credentials; readable by the container UID.
 chmod 755 "$WORK"
 chmod 644 "$WORK/tls.key" "$WORK/tls.crt" "$WORK/realm.json"
+if [ "${SMM_PRIVATE_COMPOSE:-}" = 1 ]; then
+  test "${SMM_STAGING_E2E:-}" = 1
+  "${COMPOSE[@]}" config --quiet
+  "${COMPOSE[@]}" up -d
+  MONGO_NAME="$("${COMPOSE[@]}" ps -q mongo)"
+else
 docker run -d --name "$NAME" -p 127.0.0.1:18445:8443 \
   -v "$WORK/realm.json:/opt/keycloak/data/import/realm.json:ro" \
   -v "$WORK/tls.crt:/lab/tls.crt:ro" -v "$WORK/tls.key:/lab/tls.key:ro" \
@@ -28,6 +36,9 @@ if [ "${SMM_STAGING_E2E:-}" = 1 ]; then
     --env-file "$WORK/mongo.env" \
     -v "$WORK/mongo-init.js:/docker-entrypoint-initdb.d/10-staging.js:ro" \
     mongo:8.0 >/dev/null
+fi
+fi
+if [ "${SMM_STAGING_E2E:-}" = 1 ]; then
   MONGO_READY=0
   for i in $(seq 1 60); do
     if docker exec "$MONGO_NAME" mongosh --quiet --eval 'quit(db.runCommand({ping:1}).ok === 1 ? 0 : 1)' >/dev/null 2>&1; then
@@ -47,3 +58,14 @@ for i in $(seq 1 90); do
 done
 test "$READY" = 1 || { echo 'Disposable issuer failed readiness'; exit 1; }
 NODE_EXTRA_CA_CERTS="$WORK/tls.crt" python3 scripts/issuer-lab.py verify
+if [ "${SMM_PRIVATE_COMPOSE:-}" = 1 ]; then
+  "${COMPOSE[@]}" restart keycloak
+  READY=0
+  for i in $(seq 1 90); do
+    if curl --silent --fail --max-time 2 --cacert "$WORK/tls.crt" "https://localhost:18443/realms/smm-lab/.well-known/openid-configuration" >/dev/null; then READY=1; break; fi
+    sleep 2
+  done
+  test "$READY" = 1
+  NODE_EXTRA_CA_CERTS="$WORK/tls.crt" python3 scripts/issuer-lab.py verify
+  printf "PASS: Compose persistent identity stack authenticates after Keycloak restart\n"
+fi
