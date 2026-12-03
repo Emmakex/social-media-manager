@@ -107,13 +107,51 @@ def verify():
     auth = discovery["authorization_endpoint"]
     token_url = discovery["token_endpoint"]
     introspection = discovery["introspection_endpoint"]
+    def reject_unknown(status, headers, body, state):
+        """Recognize only explicit resource rejection; never accept an arbitrary HTTP error."""
+        location = urllib.parse.urljoin(auth, headers.get("Location", ""))
+        parsed = urllib.parse.urlsplit(location)
+        callback = urllib.parse.urlsplit(CALLBACK)
+        is_callback = (parsed.scheme, parsed.netloc, parsed.path) == (callback.scheme, callback.netloc, callback.path)
+        q = urllib.parse.parse_qs(parsed.query)
+        fragment = urllib.parse.parse_qs(parsed.fragment)
+        if is_callback and ("code" in q or "code" in fragment):
+            raise AssertionError("unknown authorization resource received a code")
+        if status in (301,302,303,307,308) and is_callback:
+            if q.get("error") == ["invalid_target"] and q.get("state") == [state]:
+                return True
+        content_type = headers.get("Content-Type", "").lower()
+        if status == 400 and "application/json" in content_type:
+            try:
+                error = json.loads(body)
+                if isinstance(error, dict) and error.get("error") == "invalid_target" and "code" not in error and "access_token" not in error:
+                    return True
+            except ValueError:
+                pass
+        if status == 400 and "text/html" in content_type:
+            # Keycloak may render an error page rather than an OAuth redirect.
+            # Require its documented specific error message, not merely a 400.
+            form = LoginForm(); form.feed(body)
+            if not form.action and ("The requested resource is invalid, missing, unknown, or malformed." in body or "invalid_target" in body):
+                return True
+        print("Unknown resource diagnostics:", json.dumps({
+            "status": status, "callback": is_callback,
+            "queryInvalidTarget": q.get("error") == ["invalid_target"],
+            "fragmentInvalidTarget": fragment.get("error") == ["invalid_target"],
+            "stateMatches": q.get("state") == [state],
+            "html": "text/html" in content_type,
+            "specificResourceError": "The requested resource is invalid, missing, unknown, or malformed." in body,
+            "loginForm": 'id="kc-form-login"' in body
+        }), flush=True)
+        return False
+
     def new_code(resource=RESOURCE):
         browser = session()
         verifier = secrets.token_urlsafe(48)
         challenge = base64.urlsafe_b64encode(hashlib.sha256(verifier.encode()).digest()).decode().rstrip("=")
         state = secrets.token_hex(24)
         params = dict(client_id=RP, response_type="code", redirect_uri=CALLBACK, scope=SCOPE,
-                      state=state, code_challenge=challenge, code_challenge_method="S256", resource=resource)
+                      state=state, response_mode="query", code_challenge=challenge, code_challenge_method="S256", resource=resource)
         status, headers, html = send(browser, auth + "?" + urllib.parse.urlencode(params))
         # Follow issuer-local redirects only, preserving the cookie jar.
         for _ in range(5):
@@ -122,23 +160,26 @@ def verify():
             if location.startswith(CALLBACK + "?"): break
             status, headers, html = send(browser, location)
         if resource != RESOURCE:
-            # Unknown target must be rejected, never produce an authorization code.
-            if status in (301,302,303,307,308):
-                location = headers.get("Location", "")
-                q = urllib.parse.parse_qs(urllib.parse.urlparse(location).query)
-                if location.startswith(CALLBACK + "?") and q.get("error") == ["invalid_target"]: return None
-            if status == 400 and "invalid_target" in html: return None
-            raise RuntimeError("issuer did not explicitly reject unknown resource")
+            if reject_unknown(status, headers, html, state):
+                return None
+            # A login form is not success or rejection. Complete synthetic login
+            # to determine whether the issuer rejects the request or grants a code.
+            if status != 200:
+                raise AssertionError("unknown resource not explicitly rejected at authorization")
         assert status == 200, "login form not available"
         form = LoginForm(); form.feed(html)
         assert form.action, "expected Keycloak login form"
-        status, headers, _ = send(browser, urllib.parse.urljoin(auth, form.action),
+        status, headers, html = send(browser, urllib.parse.urljoin(auth, form.action),
                                    {"username": "synthetic-owner", "password": data["password"], "credentialId": ""})
         for _ in range(5):
+            if resource != RESOURCE and reject_unknown(status, headers, html, state): return None
             assert status in (301,302,303,307,308), "authorization callback not reached"
             location = urllib.parse.urljoin(auth, headers["Location"])
             if location.startswith(CALLBACK + "?"): break
-            status, headers, _ = send(browser, location)
+            status, headers, html = send(browser, location)
+        if resource != RESOURCE:
+            if reject_unknown(status, headers, html, state): return None
+            raise AssertionError("unknown resource not explicitly rejected after login")
         assert location.startswith(CALLBACK + "?")
         q = urllib.parse.parse_qs(urllib.parse.urlparse(location).query)
         assert q.get("state") == [state] and "code" in q, "authorization code missing"
