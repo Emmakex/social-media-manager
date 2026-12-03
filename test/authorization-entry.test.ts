@@ -1,0 +1,20 @@
+// Copyright (c) 2026 Eduardo Yauri. All rights reserved.
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { checkAuthorizationEntry } from '../src/auth/authorization-entry.ts';
+const resource='https://social.example.test/mcp';
+const client='smm-lab-rp';
+function valid(){return new URLSearchParams({resource,client_id:client,response_type:'code',redirect_uri:'http://127.0.0.1:18444/callback',scope:'social:read',state:'synthetic-state',code_challenge:'a'.repeat(43),code_challenge_method:'S256'});}
+const check=(p:URLSearchParams)=>checkAuthorizationEntry(p,resource,client);
+test('authorization ingress accepts exact resource and preregistered PKCE client',()=>{assert.equal(check(valid()),null);});
+test('authorization ingress rejects missing, duplicate and foreign resource',()=>{
+  const missing=valid();missing.delete('resource');assert.equal(check(missing),'invalid_target');
+  const duplicate=valid();duplicate.append('resource',resource);assert.equal(check(duplicate),'invalid_target');
+  const wrong=valid();wrong.set('resource',resource+'/');assert.equal(check(wrong),'invalid_target');
+});
+test('authorization ingress rejects alternate request flows and ambiguous parameters',()=>{
+  for(const [name,value] of [['request_uri','urn:request'],['request','synthetic'],['client_id','other'],['response_type','token'],['response_mode','fragment'],['code_challenge_method','plain'],['code_challenge','short']]){
+    const p=valid();p.set(name,value);assert.equal(check(p),'invalid_request',name);
+  }
+  const p=valid();p.append('client_id',client);assert.equal(check(p),'invalid_request');
+});
