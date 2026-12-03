@@ -20,6 +20,7 @@ type Dependencies = {
   now?:()=>number;
   draftOnly?:boolean;
   connectionOnly?:boolean;
+  linkedInDraftOnly?:boolean;
 };
 type Failure = {ok:false;status:401|403;challenge:string};
 type Success = {ok:true;context:Context;scopes:readonly string[]};
@@ -40,10 +41,12 @@ export class McpResourcePolicy {
     const u=httpsUrl(cfg.resource);
     httpsUrl(cfg.issuer);
     if(u.pathname!=='/mcp')throw Error('expected /mcp resource');
+    if(deps.linkedInDraftOnly&&(deps.connectionOnly||!deps.draftOnly))throw Error('invalid LinkedIn draft policy');
     this.#cfg=Object.freeze({...cfg});
     this.#deps=deps;
     this.#metadataUrl=u.origin+'/.well-known/oauth-protected-resource/mcp';
   }
+  get linkedInDraftOnly(){return this.#deps.linkedInDraftOnly===true;}
   get metadataUrl(){return this.#metadataUrl;}
   metadata(){
     return {
@@ -59,6 +62,7 @@ export class McpResourcePolicy {
   }
   async authorize(header:string|undefined,tool?:string):Promise<Success|Failure>{
     // Initialization/discovery calls have no tool scope but still require a valid identity.
+    if(this.linkedInDraftOnly&&tool!==undefined&&!['social_create_draft','social_preview_post'].includes(tool))return this.#deny(403);
     if(tool==='social_apply_publish'&&this.#deps.draftOnly)return this.#deny(403);
     if(this.#deps.connectionOnly){
       if(tool!==undefined&&tool!=='social_get_status')return this.#deny(403);
