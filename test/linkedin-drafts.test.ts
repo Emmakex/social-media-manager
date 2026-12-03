@@ -45,7 +45,9 @@ test('draft OAuth policy keeps read and write scopes distinct and blocks apply e
   const policy=new McpResourcePolicy({resource,issuer},{draftOnly:true,linkedInDraftOnly:true,now:()=>1000,introspect:async()=>({active:true,iss:issuer,aud:resource,sub:'subject',exp:100,scope}),resolveBinding:async()=>({...ctx,enabled:true})});
   assert.equal((await policy.authorize('Bearer token','social_create_draft')).ok,false);
   assert.equal((await policy.authorize('Bearer token','social_preview_post')).ok,true);
-  scope='social:read social:draft social:apply';assert.equal((await policy.authorize('Bearer token','social_create_draft')).ok,true);
+  scope='social:read social:draft social:apply';assert.equal((await policy.authorize('Bearer token','social_create_draft')).ok,false);
+  scope='social:read social:draft';assert.equal((await policy.authorize('Bearer token','social_create_draft')).ok,true);
+  scope='social:draft';assert.equal((await policy.authorize('Bearer token','social_create_draft')).ok,false);
   assert.equal((await policy.authorize('Bearer token','social_apply_publish')).ok,false);assert.equal((await policy.authorize('Bearer token','social_get_receipt')).ok,false);
   assert.deepEqual(policy.metadata().scopes_supported.sort(),['social:draft','social:read']);
 });

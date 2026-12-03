@@ -2,7 +2,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { origin,resource,issuer,clientId,selectRoute,validOAuthForm,authorizationMetadata,authorizationPath,tokenPath,revocationPath,introspectionPath,asMetadataPath } from '../src/runtime/connection-routing.ts';
-import { parseResourceConfig } from '../src/runtime/public-connection.ts';
+import { parseResourceConfig,parseDraftConnectionConfig } from '../src/runtime/public-connection.ts';
 const callback='https://chatgpt.com/connector/oauth/smm-ci-fixture';
 const basic='Basic '+Buffer.from(clientId+':synthetic-secret').toString('base64');
 const params=()=>new URLSearchParams({resource,client_id:clientId,response_type:'code',redirect_uri:callback,scope:'social:read',state:'synthetic',code_challenge:'a'.repeat(43),code_challenge_method:'S256'});
@@ -44,4 +44,24 @@ test('ChatGPT authorization URL with ui_locales is forwarded without relaxing th
   assert.deepEqual(selectRoute('GET',url,callback),{target:'issuer',path:url});
   p.set('request_uri','urn:unexpected');assert.equal(selectRoute('GET',authorizationPath+'?'+p,callback),null);
   p.delete('request_uri');p.set('redirect_uri',callback+'/');assert.equal(selectRoute('GET',authorizationPath+'?'+p,callback),null);
+});
+
+test('draft ingress mode permits only read and draft consent; old status mode remains unchanged',()=>{
+  const p=params();p.set('scope','social:read social:draft');
+  assert.equal(selectRoute('GET',authorizationPath+'?'+p,callback),null);
+  assert.equal(selectRoute('GET',authorizationPath+'?'+p,callback,'drafts')?.target,'issuer');
+  for(const scope of ['social:draft','social:read social:draft social:apply','social:read social:read','openid social:read']){
+    p.set('scope',scope);assert.equal(selectRoute('GET',authorizationPath+'?'+p,callback,'drafts'),null);
+  }
+  assert.deepEqual(authorizationMetadata('drafts').scopes_supported,['social:read','social:draft']);
+  const refresh=new URLSearchParams({grant_type:'refresh_token',refresh_token:'synthetic',resource,scope:'social:read social:draft'});
+  assert.equal(validOAuthForm('token',refresh.toString(),callback,basic),false);
+  assert.equal(validOAuthForm('token',refresh.toString(),callback,basic,'drafts'),true);
+  refresh.set('scope','social:read social:apply');
+  assert.equal(validOAuthForm('token',refresh.toString(),callback,basic,'drafts'),false);
+});
+test('draft config pins account and local database, rejects publication flags and expired binding',()=>{
+  const c={mode:'drafts',publicationEnabled:false,accountId:'linkedin-personal:'+'a'.repeat(64),accountExpiresAt:1000,mongoUri:'mongodb://smm_draft_writer:'+'b'.repeat(64)+'@127.0.0.1:27018/smm_owner_drafts'};
+  assert.equal(parseDraftConnectionConfig(c,1000).accountId,c.accountId);
+  for(const x of [{...c,publicationEnabled:true},{...c,accountExpiresAt:61},{...c,accountId:'mock'},{...c,mongoUri:c.mongoUri.replace('27018','27017')},{...c,secret:'unexpected'}])assert.throws(()=>parseDraftConnectionConfig(x,1000));
 });
