@@ -13,6 +13,7 @@ import sys
 import urllib.error
 import urllib.parse
 import urllib.request
+import uuid
 from html.parser import HTMLParser
 
 ROOT = pathlib.Path(os.environ["LAB_DIR"])
@@ -25,13 +26,13 @@ OTHER = "smm-lab-unrelated"
 SCOPE = "social:read"
 
 def prepare():
-    data = {"password": secrets.token_hex(32), "clientSecret": secrets.token_hex(32), "otherSecret": secrets.token_hex(32)}
+    data = {"password": secrets.token_hex(32), "clientSecret": secrets.token_hex(32), "otherSecret": secrets.token_hex(32), "subject": str(uuid.uuid4())}
     (ROOT / "private.json").write_text(json.dumps(data))
     (ROOT / "private.json").chmod(0o600)
     realm = {
         "realm": "smm-lab", "enabled": True, "sslRequired": "all",
         "registrationAllowed": False, "accessTokenLifespan": 120,
-        "users": [{"username": "synthetic-owner", "enabled": True,
+        "users": [{"id": data["subject"], "username": "synthetic-owner", "enabled": True,
                    "firstName": "Synthetic", "lastName": "Owner", "email": "owner@example.test",
                    "emailVerified": True, "requiredActions": [],
                    "credentials": [{"type": "password", "value": data["password"], "temporary": False}]}],
@@ -48,7 +49,11 @@ def prepare():
              "standardFlowEnabled": True, "directAccessGrantsEnabled": False,
              "implicitFlowEnabled": False, "redirectUris": [CALLBACK],
              "attributes": {"pkce.code.challenge.method": "S256"},
-             "defaultClientScopes": [], "optionalClientScopes": [SCOPE]},
+             "defaultClientScopes": [], "optionalClientScopes": [SCOPE],
+             "protocolMappers": [{"name": "subject-identity", "protocol": "openid-connect",
+                 "protocolMapper": "oidc-sub-mapper",
+                 "config": {"access.token.claim": "true", "introspection.token.claim": "true",
+                            "lightweight.claim": "false"}}]},
             {"clientId": RS, "enabled": True, "protocol": "openid-connect", "publicClient": False,
              "clientAuthenticatorType": "client-secret", "secret": data["clientSecret"],
              "standardFlowEnabled": False, "directAccessGrantsEnabled": False,
@@ -148,7 +153,8 @@ def verify():
     # Token and confidential client secret travel only through a private subprocess pipe.
     input_data = dict(token=result["access_token"], endpoint=introspection, clientId=RS,
                       clientSecret=data["clientSecret"], issuer=ISSUER, resource=RESOURCE,
-                      otherClientId=OTHER, otherClientSecret=data["otherSecret"])
+                      otherClientId=OTHER, otherClientSecret=data["otherSecret"],
+                      expectedSubject=data["subject"])
     subprocess.run(["node", "--experimental-strip-types", "scripts/issuer-policy-check.ts"],
                    input=json.dumps(input_data), text=True, check=True)
     print("PASS: real issuer token accepted by MCP resource policy; apply denied")
