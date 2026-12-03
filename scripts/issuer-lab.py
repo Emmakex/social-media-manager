@@ -20,11 +20,12 @@ ISSUER = "https://localhost:18443/realms/smm-lab"
 RESOURCE = "https://social.example.test/mcp"
 CALLBACK = "http://127.0.0.1:18444/callback"
 RP = "smm-lab-rp"
-RS = "smm-lab-resource"
+RS = RESOURCE
+OTHER = "smm-lab-unrelated"
 SCOPE = "social:read"
 
 def prepare():
-    data = {"password": secrets.token_hex(32), "clientSecret": secrets.token_hex(32)}
+    data = {"password": secrets.token_hex(32), "clientSecret": secrets.token_hex(32), "otherSecret": secrets.token_hex(32)}
     (ROOT / "private.json").write_text(json.dumps(data))
     (ROOT / "private.json").chmod(0o600)
     realm = {
@@ -52,7 +53,11 @@ def prepare():
              "clientAuthenticatorType": "client-secret", "secret": data["clientSecret"],
              "standardFlowEnabled": False, "directAccessGrantsEnabled": False,
              "serviceAccountsEnabled": False, "attributes": {"resource_url": RESOURCE},
-             "defaultClientScopes": [], "optionalClientScopes": []}
+             "defaultClientScopes": [], "optionalClientScopes": []},
+            {"clientId": OTHER, "enabled": True, "protocol": "openid-connect", "publicClient": False,
+             "clientAuthenticatorType": "client-secret", "secret": data["otherSecret"],
+             "standardFlowEnabled": False, "directAccessGrantsEnabled": False,
+             "serviceAccountsEnabled": False, "defaultClientScopes": [], "optionalClientScopes": []}
         ]
     }
     (ROOT / "realm.json").write_text(json.dumps(realm))
@@ -142,7 +147,8 @@ def verify():
     assert status == 200 and result.get("access_token"), "valid PKCE exchange failed"
     # Token and confidential client secret travel only through a private subprocess pipe.
     input_data = dict(token=result["access_token"], endpoint=introspection, clientId=RS,
-                      clientSecret=data["clientSecret"], issuer=ISSUER, resource=RESOURCE)
+                      clientSecret=data["clientSecret"], issuer=ISSUER, resource=RESOURCE,
+                      otherClientId=OTHER, otherClientSecret=data["otherSecret"])
     subprocess.run(["node", "--experimental-strip-types", "scripts/issuer-policy-check.ts"],
                    input=json.dumps(input_data), text=True, check=True)
     print("PASS: real issuer token accepted by MCP resource policy; apply denied")
