@@ -29,15 +29,16 @@ linger="$(loginctl show-user "$(id -u)" --property=Linger --value 2>/dev/null ||
 case "$linger" in yes|no) ;; *) linger=unknown;; esac
 printf 'user_linger=%s\n' "$linger"
 check_health(){
-  timeout 10 systemctl --user is-active "$EDGE" "$MCP"
-  curl --noproxy '*' --silent --fail --max-time 3 --cacert "$LAB/tls.crt" 'https://localhost:18443/realms/smm-lab/.well-known/openid-configuration' >/dev/null
-  curl --noproxy '*' --silent --fail --max-time 3 'http://127.0.0.1:18080/.well-known/oauth-protected-resource/mcp' | "$NODE" -e 'let s="";process.stdin.on("data",c=>s+=c);process.stdin.on("end",()=>{const m=JSON.parse(s);if(m.resource!=="https://social.example.test/mcp"||!Array.isArray(m.scopes_supported)||m.scopes_supported.includes("social:apply"))process.exit(1);});'
+  timeout 10 systemctl --user is-active "$EDGE" || return 1
+  timeout 10 systemctl --user is-active "$MCP" || return 1
+  curl --noproxy '*' --silent --fail --max-time 3 --cacert "$LAB/tls.crt" 'https://localhost:18443/realms/smm-lab/.well-known/openid-configuration' >/dev/null || return 1
+  curl --noproxy '*' --silent --fail --max-time 3 'http://127.0.0.1:18080/.well-known/oauth-protected-resource/mcp' | "$NODE" -e 'let s="";process.stdin.on("data",c=>s+=c);process.stdin.on("end",()=>{const m=JSON.parse(s);if(m.resource!=="https://social.example.test/mcp"||!Array.isArray(m.scopes_supported)||m.scopes_supported.includes("social:apply"))process.exit(1);});' || return 1
   local status listeners
-  status="$(curl --noproxy '*' --silent --max-time 3 --output /dev/null --write-out '%{http_code}' -H 'Content-Type: application/json' --data '{"jsonrpc":"2.0","id":1,"method":"tools/list"}' 'http://127.0.0.1:18080/mcp')"
-  test "$status" = 401
-  listeners="$(ss -H -ltn)"
+  status="$(curl --noproxy '*' --silent --max-time 3 --output /dev/null --write-out '%{http_code}' -H 'Content-Type: application/json' --data '{"jsonrpc":"2.0","id":1,"method":"tools/list"}' 'http://127.0.0.1:18080/mcp')" || return 1
+  test "$status" = 401 || return 1
+  listeners="$(ss -H -ltn)" || return 1
   for port in 18080 18443; do
-    awk -v p="$port" '$4 ~ (":" p "$"){n++;if($4!="127.0.0.1:" p)bad=1} END{exit !(n==1&&!bad)}' <<< "$listeners"
+    awk -v p="$port" '$4 ~ (":" p "$"){n++;if($4!="127.0.0.1:" p)bad=1} END{exit !(n==1&&!bad)}' <<< "$listeners" || return 1
   done
   echo 'PRIVATE_SERVICES_HEALTH_OK'
 }
@@ -57,7 +58,7 @@ check_new(){
   done
   for unit in "$EDGE" "$MCP"; do
     if [ -e "$UNITS/$unit" ] || [ -L "$UNITS/$unit" ]; then echo "BLOCK: existing unit $unit"; return 1; fi
-    load="$(systemctl --user show "$unit" --property=LoadState --value)"
+    load="$(systemctl --user show "$unit" --property=LoadState --value 2>/dev/null || true)"
     if [ "$load" != not-found ]; then echo "BLOCK: existing service $unit"; return 1; fi
   done
 }
@@ -98,7 +99,7 @@ EOF
 )
 systemctl --user daemon-reload
 # If health fails, stop only these newly created services. No container or data changes.
-trap 'systemctl --user stop "$MCP" "$EDGE" >/dev/null 2>&1 || true' EXIT
+trap 'systemctl --user disable --now "$MCP" "$EDGE" >/dev/null 2>&1 || true' EXIT
 systemctl --user start "$MCP"
 READY=0
 for i in $(seq 1 30); do
