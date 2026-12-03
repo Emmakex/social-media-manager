@@ -22,6 +22,11 @@ chmod 755 "$WORK"
 chmod 644 "$WORK/tls.key" "$WORK/tls.crt" "$WORK/realm.json"
 if [ "${SMM_PRIVATE_COMPOSE:-}" = 1 ]; then
   test "${SMM_STAGING_E2E:-}" = 1
+  docker pull postgres:17-alpine >/dev/null
+  SMM_POSTGRES_IMAGE="$(docker image inspect --format '{{index .RepoDigests 0}}' postgres:17-alpine)"
+  [[ "$SMM_POSTGRES_IMAGE" =~ ^postgres@sha256:[0-9a-f]{64}$ ]]
+  export SMM_POSTGRES_IMAGE
+  printf 'SMM_TESTED_POSTGRES_IMAGE=%s\n' "$SMM_POSTGRES_IMAGE"
   "${COMPOSE[@]}" config --quiet
   "${COMPOSE[@]}" up -d
   MONGO_NAME="$("${COMPOSE[@]}" ps -q mongo)"
