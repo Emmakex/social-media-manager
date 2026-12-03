@@ -1,0 +1,11 @@
+# Phase 3B — private executable staging runtime
+
+Copyright (c) 2026 Eduardo Yauri.
+
+First preflight and follow-up reported Docker, Compose, central Caddy and matching DNS. Operator confirms disk space has since been released; actual new capacity and peak load are not yet measured. Do not copy host inventory into this public repository. PR #9 merged at 637909a after 43/43 core tests and shell syntax checks.
+
+This change provides a private loopback-only process using the existing Mongo driver, actual HTTPS introspection and an independently provisioned single subject/actor/workspace binding from a private file. The draft-only mode removes apply from tool discovery, refuses apply dispatch and omits the apply scope from metadata. No approval surface or real social provider. This is staging, not a production service. Dependencies still installed with the full locked npm ci; production dependency classification and image build remain outstanding.
+
+Run only after review, from the repository with the locked dependencies installed: node --experimental-strip-types src/runtime/staging.ts /private/path/staging.json. Provision the configuration file as the service user, mode 0600, outside the checkout. Required fields: resource (canonical HTTPS /mcp URL), issuer (canonical HTTPS issuer), endpoint (HTTPS introspection under issuer), clientId (exact resource URL), clientSecret, subject (pre-registered issuer subject), actorId, workspaceId, mongoUri (authenticated dedicated loopback URI), database (smm_staging_ prefix), port (1024–65535). Do not use any existing application's credentials/database. The staging process does not start MongoDB or Keycloak, provision users, change proxy rules or configure DNS. Do not expose it publicly. The mock account ID is mock-staging. No actual publication is possible.
+
+Before remote exposure: production-compatible identity ingress (no direct bypass), actual ChatGPT OAuth compatibility including refresh/revocation, TLS and Caddy integration, least-privilege storage, capacity gate, health/restart and backup/restore. Recheck disk after cleanup immediately before installing, retain at least 20% free after budget, and confirm proxy network/ownership. Full CI and end-to-end staging with real MongoDB and issuer are still required. No deployment or paid services authorized.

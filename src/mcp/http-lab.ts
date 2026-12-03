@@ -26,9 +26,10 @@ const descriptions = {
 } as const;
 type Name=keyof typeof schemas;
 
-export function buildMockMcpServer(service:PublicationService,context:Context){
+export function buildMockMcpServer(service:PublicationService,context:Context,allowApply=true){
   const server=new McpServer({name:'kairoseth-social-media-lab',version:'0.1.0'});
   for(const name of Object.keys(schemas) as Name[]){
+    if(!allowApply&&name==='social_apply_publish')continue;
     server.registerTool(name,{description:descriptions[name],inputSchema:schemas[name]},async(args:unknown)=>{
       try{
         const result=await invokePublicationTool(service,context,name,args);
