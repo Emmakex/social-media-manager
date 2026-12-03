@@ -13,15 +13,20 @@ export const tokenPath=oidc+'token';
 export const revocationPath=oidc+'revoke';
 export const introspectionPath=oidc+'token/introspect';
 export function validCallback(s:string){return /^https:\/\/chatgpt\.com\/connector\/oauth\/[A-Za-z0-9_-]+$/.test(s);}
-export function authorizationMetadata(){
+export type ConnectionMode='status'|'drafts';
+function allowedScope(scope:string|null,mode:ConnectionMode){
+  if(scope==='social:read')return true;
+  return mode==='drafts'&&(scope==='social:read social:draft'||scope==='social:draft social:read');
+}
+export function authorizationMetadata(mode:ConnectionMode='status'){
   return {issuer,authorization_endpoint:origin+authorizationPath,token_endpoint:origin+tokenPath,
-    revocation_endpoint:origin+revocationPath,scopes_supported:['social:read'],
+    revocation_endpoint:origin+revocationPath,scopes_supported:mode==='drafts'?['social:read','social:draft']:['social:read'],
     response_types_supported:['code'],grant_types_supported:['authorization_code','refresh_token'],
     token_endpoint_auth_methods_supported:['client_secret_basic'],
     revocation_endpoint_auth_methods_supported:['client_secret_basic'],code_challenge_methods_supported:['S256']};
 }
 export type Route={target:'mcp'|'issuer'|'metadata';path:string;kind?:'token'|'revoke'|'login'};
-export function selectRoute(method:string,url:string,callback:string):Route|null{
+export function selectRoute(method:string,url:string,callback:string,mode:ConnectionMode='status'):Route|null{
   if(url.length>8192||!url.startsWith('/')||url.startsWith('//')||/[\r\n\\#]/.test(url))return null;
   let u:URL;try{u=new URL(url,origin);}catch{return null;}
   if(u.origin!==origin||u.pathname!==url.split('?')[0])return null;
@@ -29,7 +34,7 @@ export function selectRoute(method:string,url:string,callback:string):Route|null
   if((p==='/mcp'&&['POST','GET','DELETE'].includes(method)||p===metadataPath&&method==='GET')&&!u.search)return {target:'mcp',path:p};
   if(method==='GET'&&p===asMetadataPath&&!u.search)return {target:'metadata',path:p};
   if(method==='GET'&&p===authorizationPath){
-    if(checkAuthorizationEntry(u.searchParams,resource,clientId,callback)!==null||u.searchParams.get('scope')!=='social:read')return null;
+    if(checkAuthorizationEntry(u.searchParams,resource,clientId,callback)!==null||!allowedScope(u.searchParams.get('scope'),mode))return null;
     return {target:'issuer',path:p+u.search};
   }
   if(method==='GET'&&p===realm+'/.well-known/openid-configuration'&&!u.search)return {target:'issuer',path:p};
@@ -40,7 +45,7 @@ export function selectRoute(method:string,url:string,callback:string):Route|null
   if(method==='POST'&&p===revocationPath&&!u.search)return {target:'issuer',path:p,kind:'revoke'};
   return null;
 }
-export function validOAuthForm(kind:'token'|'revoke',body:string,callback:string,authorization:string|undefined){
+export function validOAuthForm(kind:'token'|'revoke',body:string,callback:string,authorization:string|undefined,mode:ConnectionMode='status'){
   if(!authorization||!/^Basic [A-Za-z0-9+/]+={0,2}$/i.test(authorization))return false;
   const p=new URLSearchParams(body);const grant=p.get('grant_type');
   const keys=kind==='revoke'?['token','token_type_hint','client_id']:
@@ -54,5 +59,5 @@ export function validOAuthForm(kind:'token'|'revoke',body:string,callback:string
   }catch{return false;}
   if(kind==='revoke')return !!p.get('token')&&(!p.has('token_type_hint')||['access_token','refresh_token'].includes(p.get('token_type_hint')!));
   if(grant==='authorization_code')return p.get('resource')===resource&&!!p.get('code')&&p.get('redirect_uri')===callback&&/^[A-Za-z0-9._~-]{43,128}$/.test(p.get('code_verifier')??'');
-  return (!p.has('resource')||p.get('resource')===resource)&&!!p.get('refresh_token')&&(!p.has('scope')||p.get('scope')==='social:read');
+  return (!p.has('resource')||p.get('resource')===resource)&&!!p.get('refresh_token')&&(!p.has('scope')||allowedScope(p.get('scope'),mode));
 }

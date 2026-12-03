@@ -82,6 +82,7 @@ export class McpResourcePolicy {
     if(!Array.isArray(audience)||audience.length!==1||audience[0]!==this.#cfg.resource)return this.#deny(401);
     const scopes=claims.scope.split(' ').filter(Boolean);
     if(!scopes.every(s=>scopeSyntax.test(s)))return this.#deny(401);
+    if(this.linkedInDraftOnly&&(!scopes.includes('social:read')||scopes.some(s=>!['social:read','social:draft'].includes(s))))return this.#deny(403,'social:read');
     if(required&&!scopes.includes(required))return this.#deny(403,required);
     let binding:Binding|null;
     try{binding=await this.#deps.resolveBinding(this.#cfg.issuer,claims.sub);}catch{return this.#deny(401);}

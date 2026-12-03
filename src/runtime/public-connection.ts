@@ -1,5 +1,5 @@
 // Copyright (c) 2026 Eduardo Yauri. All rights reserved.
-// Local-only candidate public connection ingress. No publication service or DB access.
+// Public ingress binds loopback. Status-only by default; optional ephemeral draft mode. No provider submission.
 import { open,lstat,readFile,realpath } from 'node:fs/promises';
 import { constants } from 'node:fs';
 import { X509Certificate } from 'node:crypto';
@@ -10,8 +10,10 @@ import { pathToFileURL } from 'node:url';
 import { createIntrospector } from '../auth/introspection.ts';
 import { McpResourcePolicy } from '../auth/mcp-resource.ts';
 import { startOAuthHttpLab } from '../mcp/oauth-http-lab.ts';
+import { LinkedInDraftService } from '../service/linkedin-drafts.ts';
+import { connectDraftStorage,parseDraftDatabaseUri } from '../storage/linkedin-draft-storage.ts';
 import type { PublicationService } from '../service/publication-service.ts';
-import { origin,issuer,resource,clientId,validCallback,selectRoute,validOAuthForm,authorizationMetadata,introspectionPath } from './connection-routing.ts';
+import { origin,issuer,resource,clientId,validCallback,selectRoute,validOAuthForm,authorizationMetadata,introspectionPath,type ConnectionMode } from './connection-routing.ts';
 type Config={resource:string;issuer:string;clientId:string;clientSecret:string;subject:string;actorId:string;workspaceId:string};
 const fields=['resource','issuer','clientId','clientSecret','subject','actorId','workspaceId'];
 export function parseResourceConfig(v:unknown):Config{
@@ -43,6 +45,18 @@ export async function readConnectionConfig(dir:string){
     plan.publicationEnabled!==false||typeof plan.redirectUri!=='string'||!validCallback(plan.redirectUri))throw Error('invalid connection plan');
   return {cfg,callback:plan.redirectUri};
 }
+export function parseDraftConnectionConfig(v:unknown,now=Date.now()){
+  if(!v||typeof v!=='object'||Array.isArray(v))throw Error('invalid draft configuration');
+  const o=v as Record<string,unknown>;
+  if(Object.keys(o).length!==5||o.mode!=='drafts'||o.publicationEnabled!==false||
+     typeof o.accountId!=='string'||!/^linkedin-personal:[a-f0-9]{64}$/.test(o.accountId)||
+     typeof o.accountExpiresAt!=='number'||!Number.isSafeInteger(o.accountExpiresAt)||o.accountExpiresAt<=Math.floor(now/1000)+60)
+    throw Error('invalid or expired draft binding');
+  return Object.freeze({mongoUri:parseDraftDatabaseUri(o.mongoUri),accountId:o.accountId,accountExpiresAt:o.accountExpiresAt});
+}
+async function readDraftConnectionConfig(dir:string){
+  return parseDraftConnectionConfig(await privateJson(join(dir,'drafts.json')));
+}
 const publicHost=new URL(origin).host;
 const upstreamHost='localhost:18443';
 const maxBody=65536;
@@ -58,7 +72,8 @@ async function body(req:IncomingMessage){
   for await(const part of req){const b=Buffer.from(part);size+=b.length;if(size>maxBody)throw Error('body limit');chunks.push(b);}
   return Buffer.concat(chunks);
 }
-export async function startPublicConnection(dir:string,caPath:string,port=18081){
+export async function startPublicConnection(dir:string,caPath:string,port=18081,mode:ConnectionMode='status'){
+  if(mode!=='status'&&mode!=='drafts')throw Error('invalid connection mode');
   if(!Number.isInteger(port)||port<0||port>65535)throw Error('invalid port');
   const {cfg,callback}=await readConnectionConfig(dir);
   const ca=await readFile(caPath);const cert=new X509Certificate(ca);
@@ -79,26 +94,37 @@ export async function startPublicConnection(dir:string,caPath:string,port=18081)
     });
   });
   const policy=new McpResourcePolicy({resource,issuer},{introspect,
-    resolveBinding:async(i,s)=>i===issuer&&s===cfg.subject?{actorId:cfg.actorId,workspaceId:cfg.workspaceId,enabled:true}:null,connectionOnly:true,draftOnly:true});
+    resolveBinding:async(i,s)=>i===issuer&&s===cfg.subject?{actorId:cfg.actorId,workspaceId:cfg.workspaceId,enabled:true}:null,connectionOnly:mode==='status',draftOnly:true,linkedInDraftOnly:mode==='drafts'});
   const forbidden=new Proxy({} as PublicationService,{get(){throw Error('publication service inaccessible');}});
-  const inner=await startOAuthHttpLab(forbidden,policy,{connectionOnly:true,draftOnly:true});
+  // No LinkedIn credentials or transport in this runtime. Owner-local provisioning records only the account binding and expiry.
+  const draftConfig=mode==='drafts'?await readDraftConnectionConfig(dir):undefined;
+  const db=draftConfig?await connectDraftStorage(draftConfig.mongoUri):undefined;
+  const linkedInDrafts=db&&draftConfig?new LinkedInDraftService({store:db.store,resolveAccount:async()=>{
+    const current=await readDraftConnectionConfig(dir);
+    if(current.mongoUri!==draftConfig.mongoUri||current.accountId!==draftConfig.accountId||
+      current.accountExpiresAt!==draftConfig.accountExpiresAt)throw Error('draft configuration changed');
+    return current.accountId;
+  }}):undefined;
+  let inner:Awaited<ReturnType<typeof startOAuthHttpLab>>;
+  try{inner=await startOAuthHttpLab(forbidden,policy,{connectionOnly:mode==='status',draftOnly:true,linkedInDrafts});}
+  catch(e){await db?.close();throw e;}
   let active=0;
   const server=createServer({requestTimeout:10000,maxHeaderSize:16384},(req,res)=>{
     if(active>=24){reply(res,503,'busy');return;}
     active++;res.once('close',()=>active--);
     void (async()=>{
       if(req.socket.remoteAddress!=='127.0.0.1'||req.headers.host!==publicHost){reply(res,403,'forbidden');return;}
-      const route=selectRoute(req.method??'',req.url??'',callback);
+      const route=selectRoute(req.method??'',req.url??'',callback,mode);
       if(!route){reply(res,404,'not_found');return;}
       if(route.target==='metadata'){
-        res.writeHead(200,{'content-type':'application/json','cache-control':'no-store'});res.end(JSON.stringify(authorizationMetadata()));return;
+        res.writeHead(200,{'content-type':'application/json','cache-control':'no-store'});res.end(JSON.stringify(authorizationMetadata(mode)));return;
       }
       if(Number(req.headers['content-length']??0)>maxBody){reply(res,413,'body_limit');return;}
       const data=await body(req);
       if(req.method!=='POST'&&data.length){reply(res,400,'invalid_request');return;}
       if(route.kind){
         if(!/^application\/x-www-form-urlencoded(?:\s*;|$)/i.test(req.headers['content-type']??'')){reply(res,415,'invalid_request');return;}
-        if(route.kind!=='login'&&!validOAuthForm(route.kind,data.toString('utf8'),callback,req.headers.authorization)){
+        if(route.kind!=='login'&&!validOAuthForm(route.kind,data.toString('utf8'),callback,req.headers.authorization,mode)){
           reply(res,400,'invalid_request');return;
         }
       }
@@ -122,14 +148,15 @@ export async function startPublicConnection(dir:string,caPath:string,port=18081)
   });
   server.headersTimeout=5000;
   try{await new Promise<void>((ok,fail)=>{server.once('error',fail);server.listen(port,'127.0.0.1',()=>{server.off('error',fail);ok();});});}
-  catch(e){await inner.close();throw e;}
+  catch(e){try{await inner.close();}finally{await db?.close();}throw e;}
   const addr=server.address();if(!addr||typeof addr==='string')throw Error('bind failed');
-  return {port:addr.port,close:async()=>{const closing=new Promise<void>((ok,fail)=>server.close(e=>e?fail(e):ok()));server.closeAllConnections();await closing;await inner.close();}};
+  return {port:addr.port,close:async()=>{const closing=new Promise<void>((ok,fail)=>server.close(e=>e?fail(e):ok()));server.closeAllConnections();try{await closing;}finally{try{await inner.close();}finally{await db?.close();}}}};
 }
 async function main(){
-  if(process.getuid?.()===0||process.argv.length!==4)throw Error('run as unprivileged operator with private directory and CA');
-  const app=await startPublicConnection(process.argv[2],process.argv[3]);
-  console.log('PUBLIC_CONNECTION_LOOPBACK_READY: 127.0.0.1:'+app.port+'; publication disabled');
+  if(process.getuid?.()===0||!(process.argv.length===4||(process.argv.length===5&&process.argv[4]==='--drafts')))throw Error('run as unprivileged operator with private directory and CA');
+  const mode=process.argv[4]==='--drafts'?'drafts':'status';
+  const app=await startPublicConnection(process.argv[2],process.argv[3],18081,mode);
+  console.log('PUBLIC_CONNECTION_LOOPBACK_READY: 127.0.0.1:'+app.port+'; mode='+mode+'; publication disabled');
   let closing=false;const stop=()=>{if(closing)return;closing=true;void app.close().catch(()=>{process.exitCode=1;});};
   process.on('SIGTERM',stop);process.on('SIGINT',stop);
 }
