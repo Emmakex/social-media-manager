@@ -208,7 +208,14 @@ def verify():
     assert status == 400 and result.get("error") == "invalid_target", "wrong token-exchange resource not rejected"
     print("PASS: wrong token-exchange resource rejected")
     new_code("https://other.example.test/mcp")
-    print("PASS: unknown authorization resource rejected")
+    print("PASS: unknown authorization resource rejected at protected ingress")
+    base = dict(client_id=RP, response_type="code", redirect_uri=CALLBACK, scope=SCOPE,
+                state=secrets.token_hex(24), code_challenge_method="S256", code_challenge="a"*43)
+    for pairs in [list(base.items()), list(base.items())+[("resource",RESOURCE),("resource",RESOURCE)],
+                  list(base.items())+[("resource",RESOURCE),("request_uri","urn:example:request")]]:
+        status, _, body = send(session(), auth+"?"+urllib.parse.urlencode(pairs))
+        assert status == 400 and json.loads(body).get("error") in ("invalid_target","invalid_request"), "ingress accepted ambiguous request"
+    print("PASS: missing/duplicate resource and unsupported request indirection rejected")
 
 if __name__ == "__main__":
     try:
