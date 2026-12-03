@@ -33,14 +33,14 @@ jobs:
       - run: npm run typecheck
       - run: npm run check
       - name: Validate read-only OVH scripts
-        run: bash -n scripts/ovh-preflight.sh && bash -n scripts/ovh-capacity-detail.sh && bash -n scripts/ovh-cleanup-preview.sh
+        run: bash -n scripts/ovh-preflight.sh && bash -n scripts/ovh-capacity-detail.sh && bash -n scripts/ovh-cleanup-preview.sh && bash -n scripts/private-ovh-bootstrap.sh && bash -n scripts/issuer-lab.sh
       - run: npm test
       - name: Real isolated MongoDB integration
         env:
           SMM_MONGO_INTEGRATION: '1'
         run: npm run test:integration
   issuer-lab:
-    if: github.ref_name == 'feat/keycloak-issuer-lab' || github.head_ref == 'feat/keycloak-issuer-lab' || github.ref_name == 'feat/staging-real-e2e' || github.head_ref == 'feat/staging-real-e2e' || github.ref_name == 'feat/private-compose-deployment' || github.head_ref == 'feat/private-compose-deployment'
+    if: github.ref_name == 'feat/keycloak-issuer-lab' || github.head_ref == 'feat/keycloak-issuer-lab' || github.ref_name == 'feat/staging-real-e2e' || github.head_ref == 'feat/staging-real-e2e' || github.ref_name == 'feat/private-compose-deployment' || github.head_ref == 'feat/private-compose-deployment' || github.ref_name == 'feat/private-ovh-bootstrap' || github.head_ref == 'feat/private-ovh-bootstrap'
     runs-on: ubuntu-latest
     timeout-minutes: 10
     permissions:

@@ -2,7 +2,7 @@
 # PRIVATE staging only. Do not attach this stack to the public edge network.
 services:
   postgres:
-    image: postgres:17-alpine
+    image: ${SMM_POSTGRES_IMAGE:?verified PostgreSQL image required}
     env_file: ${SMM_PRIVATE_DIR:?private directory required}/postgres.env
     volumes:
       - identity-data:/var/lib/postgresql/data
