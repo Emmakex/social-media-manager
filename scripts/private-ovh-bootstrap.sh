@@ -39,7 +39,11 @@ check(){
     if awk -v p="$port" '$4 ~ (":" p "$"){found=1} END{exit !found}' <<< "$listeners"; then echo "BLOCK: occupied port $port"; return 1; fi
   done
   for kind in container volume network; do
-    ids="$(timeout 10 docker "$kind" ls -q --filter "label=com.docker.compose.project=$PROJECT")"
+    if [ "$kind" = container ]; then
+      ids="$(timeout 10 docker container ls -aq --filter "label=com.docker.compose.project=$PROJECT")"
+    else
+      ids="$(timeout 10 docker "$kind" ls -q --filter "label=com.docker.compose.project=$PROJECT")"
+    fi
     if [ -n "$ids" ]; then echo "BLOCK: existing project $kind"; return 1; fi
   done
   if [ -e "$ROOT" ] || [ -L "$ROOT" ]; then echo 'BLOCK: private directory already exists; preserve it'; return 1; fi
