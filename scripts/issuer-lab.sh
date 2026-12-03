@@ -7,7 +7,8 @@ test "${RUNNER_ENVIRONMENT:-}" = github-hosted
 WORK="$(mktemp -d)"
 NAME="smm-issuer-lab-$(python3 -c 'import secrets; print(secrets.token_hex(8))')"
 PROXY_PID=""
-cleanup() { if [ -n "$PROXY_PID" ]; then kill "$PROXY_PID" 2>/dev/null || true; wait "$PROXY_PID" 2>/dev/null || true; fi; docker rm -f "$NAME" >/dev/null 2>&1 || true; rm -rf "$WORK"; }
+MONGO_NAME="$NAME-mongo"
+cleanup() { if [ -n "$PROXY_PID" ]; then kill "$PROXY_PID" 2>/dev/null || true; wait "$PROXY_PID" 2>/dev/null || true; fi; docker rm -fv "$MONGO_NAME" >/dev/null 2>&1 || true; docker rm -fv "$NAME" >/dev/null 2>&1 || true; rm -rf "$WORK"; }
 trap cleanup EXIT
 export LAB_DIR="$WORK"
 openssl req -x509 -newkey rsa:2048 -nodes -days 1 -subj '/CN=localhost' \
@@ -22,6 +23,21 @@ docker run -d --name "$NAME" -p 127.0.0.1:18445:8443 \
   -v "$WORK/tls.crt:/lab/tls.crt:ro" -v "$WORK/tls.key:/lab/tls.key:ro" \
   quay.io/keycloak/keycloak:26.8.2 start-dev --import-realm --features=resource-indicators \
   --hostname=https://localhost:18443 --https-certificate-file=/lab/tls.crt --https-certificate-key-file=/lab/tls.key >/dev/null
+if [ "${SMM_STAGING_E2E:-}" = 1 ]; then
+  docker run -d --name "$MONGO_NAME" -p 127.0.0.1:27018:27017 \
+    --env-file "$WORK/mongo.env" \
+    -v "$WORK/mongo-init.js:/docker-entrypoint-initdb.d/10-staging.js:ro" \
+    mongo:8.0 >/dev/null
+  MONGO_READY=0
+  for i in $(seq 1 60); do
+    if docker exec "$MONGO_NAME" mongosh --quiet --eval 'quit(db.runCommand({ping:1}).ok === 1 ? 0 : 1)' >/dev/null 2>&1; then
+      # The temporary init server only listens on container loopback. Also require the published port.
+      if (echo >/dev/tcp/127.0.0.1/27018) 2>/dev/null; then MONGO_READY=1; break; fi
+    fi
+    sleep 2
+  done
+  test "$MONGO_READY" = 1 || { echo 'Disposable MongoDB failed readiness'; exit 1; }
+fi
 node --experimental-strip-types scripts/issuer-edge-lab.ts &
 PROXY_PID=$!
 READY=0

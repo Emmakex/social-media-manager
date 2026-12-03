@@ -24,6 +24,8 @@ RP = "smm-lab-rp"
 RS = RESOURCE
 OTHER = "smm-lab-unrelated"
 SCOPE = "social:read"
+STAGING = os.environ.get("SMM_STAGING_E2E") == "1"
+REQUESTED_SCOPES = SCOPE + " social:draft" if STAGING else SCOPE
 
 def prepare():
     data = {"password": secrets.token_hex(32), "clientSecret": secrets.token_hex(32), "otherSecret": secrets.token_hex(32), "subject": str(uuid.uuid4())}
@@ -65,6 +67,25 @@ def prepare():
              "serviceAccountsEnabled": False, "defaultClientScopes": [], "optionalClientScopes": []}
         ]
     }
+    if STAGING:
+        realm["clientScopes"].append({"name": "social:draft", "protocol": "openid-connect",
+            "attributes": {"include.in.token.scope": "true"}})
+        realm["clients"][0]["optionalClientScopes"].append("social:draft")
+        root_password = secrets.token_hex(32)
+        db_password = secrets.token_hex(32)
+        database = "smm_staging_ci"
+        (ROOT / "mongo.env").write_text("MONGO_INITDB_ROOT_USERNAME=ciroot\nMONGO_INITDB_ROOT_PASSWORD=" + root_password + "\n")
+        (ROOT / "mongo.env").chmod(0o600)
+        (ROOT / "mongo-init.js").write_text("db.getSiblingDB(" + json.dumps(database) +
+            ").createUser(" + json.dumps({"user":"smmci","pwd":db_password,"roles":[{"role":"readWrite","db":database}]}) + ");\n")
+        (ROOT / "mongo-init.js").chmod(0o644)
+        config = dict(resource=RESOURCE, issuer=ISSUER, endpoint=ISSUER+"/protocol/openid-connect/token/introspect",
+            clientId=RS, clientSecret=data["clientSecret"], subject=data["subject"],
+            actorId="synthetic-owner", workspaceId="synthetic-workspace",
+            mongoUri="mongodb://smmci:"+db_password+"@127.0.0.1:27018/"+database,
+            database=database, port=18080)
+        (ROOT / "staging.json").write_text(json.dumps(config))
+        (ROOT / "staging.json").chmod(0o600)
     (ROOT / "realm.json").write_text(json.dumps(realm))
 
 class NoRedirect(urllib.request.HTTPRedirectHandler):
@@ -150,7 +171,7 @@ def verify():
         verifier = secrets.token_urlsafe(48)
         challenge = base64.urlsafe_b64encode(hashlib.sha256(verifier.encode()).digest()).decode().rstrip("=")
         state = secrets.token_hex(24)
-        params = dict(client_id=RP, response_type="code", redirect_uri=CALLBACK, scope=SCOPE,
+        params = dict(client_id=RP, response_type="code", redirect_uri=CALLBACK, scope=REQUESTED_SCOPES,
                       state=state, response_mode="query", code_challenge=challenge, code_challenge_method="S256", resource=resource)
         status, headers, html = send(browser, auth + "?" + urllib.parse.urlencode(params))
         # Follow issuer-local redirects only, preserving the cookie jar.
@@ -198,7 +219,10 @@ def verify():
                       expectedSubject=data["subject"])
     subprocess.run(["node", "--experimental-strip-types", "scripts/issuer-policy-check.ts"],
                    input=json.dumps(input_data), text=True, check=True)
-    print("PASS: real issuer token accepted by MCP resource policy; apply denied")
+    print("PASS: real issuer token accepted by MCP resource policy; apply denied", flush=True)
+    if STAGING:
+        subprocess.run(["node", "--experimental-strip-types", "scripts/staging-e2e-check.ts"],
+                       input=json.dumps({"token": result["access_token"]}), text=True, check=True)
     code, verifier = new_code()
     status, result = exchange(code, secrets.token_urlsafe(48))
     assert status == 400 and result.get("error") == "invalid_grant", "wrong PKCE verifier not rejected"
