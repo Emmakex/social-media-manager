@@ -13,13 +13,13 @@ const context:Context=Object.freeze({actorId:'smm-owner',workspaceId:'smm-owner-
 type Request={method:string;url:string;origin?:string;cookie?:string;contentType?:string;body?:string};
 type Reply={status:number;headers:Record<string,string>;body:string};
 const security={
-  'content-type':'text/html; charset=utf-8','cache-control':'no-store','referrer-policy':'no-referrer',
+  'content-type':'text/html; charset=utf-8','cache-control':'no-store','referrer-policy':'strict-origin',
   'x-content-type-options':'nosniff','x-frame-options':'DENY',
   'content-security-policy':"default-src 'none'; style-src 'unsafe-inline'; form-action 'self'; base-uri 'none'; frame-ancestors 'none'",
   'permissions-policy':'camera=(), microphone=(), geolocation=()'
 };
 function reply(status:number,body:string,extra:Record<string,string>={}):Reply{return {status,headers:{...security,...extra},body};}
-const page=(title:string,html:string)=>'<!doctype html><html lang="es"><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>'+title+'</title><style>body{font:1rem/1.6 system-ui,sans-serif;max-width:40rem;margin:3rem auto;padding:1rem;color:#14251e}label{display:block}input,button{font:inherit;padding:.6rem;max-width:100%;margin:.5rem 0}button{background:#145b3e;color:white;border:0;border-radius:.4rem}button:focus-visible,input:focus-visible{outline:3px solid #1264a3;outline-offset:3px}</style><main><h1>'+title+'</h1>'+html+'</main></html>';
+const page=(title:string,html:string)=>'<!doctype html><html lang="es"><meta charset="utf-8"><meta name="referrer" content="strict-origin"><meta name="viewport" content="width=device-width, initial-scale=1"><title>'+title+'</title><style>body{font:1rem/1.6 system-ui,sans-serif;max-width:40rem;margin:3rem auto;padding:1rem;color:#14251e}label{display:block}input,button{font:inherit;padding:.6rem;max-width:100%;margin:.5rem 0}button{background:#145b3e;color:white;border:0;border-radius:.4rem}button:focus-visible,input:focus-visible{outline:3px solid #1264a3;outline-offset:3px}</style><main><h1>'+title+'</h1>'+html+'</main></html>';
 const denied=()=>reply(403,page('Acceso denegado','<p>La sesión, el permiso o la confirmación no son válidos. Vuelve a abrir la revisión.</p>'));
 const unavailable=()=>reply(409,page('Operación no disponible','<p>El borrador puede haber caducado o haber sido aprobado previamente. No se ha realizado ningún envío desde esta página.</p>'));
 function exact(p:URLSearchParams,keys:string[]){return [...p.keys()].length===keys.length&&keys.every(k=>p.getAll(k).length===1);}
