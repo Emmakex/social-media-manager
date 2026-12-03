@@ -24,7 +24,8 @@ assert os.environ.get("RUNNER_ENVIRONMENT") == "github-hosted"
 
 class LocalTLS(urllib.request.HTTPSHandler):
     def https_open(self, req):
-        # TLS is verified against the disposable localhost certificate; Host remains public.
+        # Backend TLS and Host both use the verified private hostname.
+        # The public URL is retained by the cookie jar; realm frontendUrl must supply external metadata.
         return self.do_open(lambda host, **kw: http.client.HTTPSConnection(
             "localhost", 18445, **kw), req, context=self._context)
 
@@ -52,7 +53,7 @@ def verify():
     def send(op, url, fields=None, credentials=None):
         parsed = urllib.parse.urlsplit(url)
         assert parsed.scheme == "https" and parsed.netloc == "social.kairoseth.com" and parsed.path.startswith("/realms/smm/")
-        headers = {"Host": parsed.netloc}
+        headers = {"Host": "localhost:18443"}
         if credentials:
             headers["Authorization"] = "Basic "+base64.b64encode((":".join(credentials)).encode()).decode()
         request = urllib.request.Request(url, data=urllib.parse.urlencode(fields).encode() if fields is not None else None, headers=headers)
