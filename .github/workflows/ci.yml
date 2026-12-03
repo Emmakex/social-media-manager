@@ -32,6 +32,8 @@ jobs:
         run: npm ci --ignore-scripts --no-audit --no-fund
       - run: npm run typecheck
       - run: npm run check
+      - name: Validate read-only OVH scripts
+        run: bash -n scripts/ovh-preflight.sh && bash -n scripts/ovh-capacity-detail.sh
       - run: npm test
       - name: Real isolated MongoDB integration
         env:
