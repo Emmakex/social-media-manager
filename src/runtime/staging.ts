@@ -1,5 +1,6 @@
 // Copyright (c) 2026 Eduardo Yauri. All rights reserved.
 // Local staging executable. No real social provider, approval UI or public bind.
+import { pathToFileURL } from 'node:url';
 import { MongoClient } from 'mongodb';
 import { MongoPublicationStore, type Aggregate } from '../storage/mongo-publication.ts';
 import { mongoCollectionPort } from '../storage/mongo-driver.ts';
@@ -38,6 +39,6 @@ async function main(){
   const stop=()=>{if(stopping)return;stopping=true;void app.close().catch(()=>{process.exitCode=1;});};
   process.once('SIGINT',stop);process.once('SIGTERM',stop);
 }
-if(import.meta.url===new URL('file:'+process.argv[1]).href){
+if(process.argv[1]&&import.meta.url===pathToFileURL(process.argv[1]).href){
   main().catch(()=>{console.error('SMM staging startup failed; check private configuration and dependencies');process.exitCode=1;});
 }

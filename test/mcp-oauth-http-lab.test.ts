@@ -10,13 +10,13 @@ import { PublicationService } from '../src/service/publication-service.ts';
 
 const cfg={resource:'https://social.example.test/mcp',issuer:'https://identity.example.test/'};
 const now=1700000000000;
-async function fixture(){
+async function fixture(draftOnly=false){
   let active=true,creates=0,submits=0;
   const introspect=createIntrospector({endpoint:'https://identity.example.test/introspect',clientId:'synthetic',clientSecret:'synthetic-secret'},async(_url,init)=>{
     const token=new URLSearchParams(String(init?.body)).get('token');
-    return Response.json({active:active&&token==='synthetic-token',iss:cfg.issuer,sub:'synthetic-subject',aud:cfg.resource,exp:now/1000+60,scope:'social:draft social:read'});
+    return Response.json({active:active&&token==='synthetic-token',iss:cfg.issuer,sub:'synthetic-subject',aud:cfg.resource,exp:now/1000+60,scope:draftOnly?'social:draft social:read social:apply':'social:draft social:read'});
   });
-  const policy=new McpResourcePolicy(cfg,{introspect,resolveBinding:async()=>({actorId:'server-actor',workspaceId:'server-workspace',enabled:true}),now:()=>now});
+  const policy=new McpResourcePolicy(cfg,{introspect,resolveBinding:async()=>({actorId:'server-actor',workspaceId:'server-workspace',enabled:true}),now:()=>now,draftOnly});
   const service=new PublicationService({
     role:async(w,a)=>w==='server-workspace'&&a==='server-actor'?'owner':null,
     account:async()=>null,
@@ -31,7 +31,7 @@ async function fixture(){
     submitMock:async()=>{submits++;return {state:'accepted',providerId:'mock:receipt'};},
     now:()=>now
   });
-  const lab=await startOAuthHttpLab(service,policy);
+  const lab=await startOAuthHttpLab(service,policy,{draftOnly});
   return {...lab,disable:()=>{active=false;},creates:()=>creates,submits:()=>submits};
 }
 const bearer='Bearer synthetic-token';
@@ -78,4 +78,22 @@ test('HTTP tool scope, unknown tool and batch rejection prevent dispatch',async(
     assert.equal(f.creates(),0);
     assert.equal(f.submits(),0);
   }finally{await f.close();}
+});
+
+test('staging draft-only mode hides and blocks apply even with apply scope',async()=>{
+  const f=await fixture(true);
+  const client=new Client({name:'synthetic-staging-client',version:'0.1.0'});
+  try{
+    await client.connect(new StreamableHTTPClientTransport(f.url,{requestInit:{headers:{authorization:bearer}}}));
+    const tools=(await client.listTools()).tools;
+    assert.equal(tools.length,4);
+    assert.ok(!tools.some(t=>t.name==='social_apply_publish'));
+    const m=await (await fetch(f.metadataUrl)).json() as {scopes_supported:string[]};
+    assert.ok(!m.scopes_supported.includes('social:apply'));
+    assert.equal((await rpc(f.url,call('social_apply_publish',{draftId:'draft',planId:'plan',hash:'a'.repeat(64)}),bearer)).status,403);
+    assert.equal(f.submits(),0);
+    const r=await client.callTool({name:'social_create_draft',arguments:{text:'staging draft'}});
+    assert.notEqual(r.isError,true);
+    assert.equal(f.creates(),1);
+  }finally{await client.close();await f.close();}
 });

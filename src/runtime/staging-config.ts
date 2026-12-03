@@ -24,7 +24,8 @@ export function parseStagingConfig(value:unknown):StagingConfig{
   }
   if(new URL(c.resource).pathname!=='/mcp'||c.clientId!==c.resource||
      !c.endpoint.startsWith(c.issuer.replace(/\/$/,'')+'/'))throw Error('invalid resource configuration');
-  if(!/^mongodb:\/\/[^/]+@127\.0\.0\.1:[0-9]{1,5}\//.test(c.mongoUri)||
+  const uri=/^mongodb:\/\/[A-Za-z0-9._~%!-]+:[A-Za-z0-9._~%!-]+@127\.0\.0\.1:([0-9]{1,5})\/([a-z0-9_]+)$/.exec(c.mongoUri);
+  if(!uri||Number(uri[1])<1||Number(uri[1])>65535||uri[2]!==c.database||
      !/^smm_staging_[a-z0-9_]{1,40}$/.test(c.database))throw Error('dedicated loopback MongoDB required');
   for(const id of [c.subject,c.actorId,c.workspaceId])if(id.length>256||id!==id.trim())throw Error('invalid binding');
   return Object.freeze({...c});
