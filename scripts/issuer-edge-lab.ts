@@ -11,6 +11,8 @@ const lab=await assertSyntheticSmokeEnvironment();
 const cert=readFileSync(join(lab,'tls.crt'));
 const key=readFileSync(join(lab,'tls.key'));
 const issuer='https://localhost:18443';
+const confidential=process.env.SMM_CONFIDENTIAL_CLIENT==='1';
+if(confidential&&(process.env.GITHUB_ACTIONS!=='true'||process.env.RUNNER_ENVIRONMENT!=='github-hosted'))throw Error('confidential fixture is CI-only');
 const base='/realms/smm-lab';
 const authorization=base+'/protocol/openid-connect/auth';
 const discovery=base+'/.well-known/openid-configuration';
@@ -28,7 +30,7 @@ const server=createServer({key,cert,requestTimeout:15000},(req,res)=>{
   try{url=new URL(req.url,issuer);}catch{reply(400,'invalid_request');return;}
   if(url.origin!==issuer||req.url.split('?')[0]!==url.pathname||allowed.get(url.pathname)!==req.method){reply(404,'not_found');return;}
   if(url.pathname===authorization){
-    const error=checkAuthorizationEntry(url.searchParams,'https://social.example.test/mcp','smm-lab-rp');
+    const error=checkAuthorizationEntry(url.searchParams,'https://social.example.test/mcp',confidential?'smm-chatgpt':'smm-lab-rp',confidential?'https://chatgpt.com/connector/oauth/smm-ci-fixture':'http://127.0.0.1:18444/callback');
     if(error){reply(400,error);return;}
   }
   if(Number(req.headers['content-length']??0)>65536){reply(413,'invalid_request');return;}

@@ -18,3 +18,13 @@ test('authorization ingress rejects alternate request flows and ambiguous parame
   }
   const p=valid();p.append('client_id',client);assert.equal(check(p),'invalid_request');
 });
+
+test('confidential connector entry requires exact callback including path and trailing slash',()=>{
+  const callback='https://chatgpt.com/connector/oauth/smm-ci-fixture';
+  const p=valid();p.set('redirect_uri',callback);
+  assert.equal(checkAuthorizationEntry(p,resource,client,callback),null);
+  for(const other of [callback+'/',callback+'?x=1','https://chatgpt.com/connector/oauth/','https://chatgpt.com.example.test/connector/oauth/smm-ci-fixture']){
+    p.set('redirect_uri',other);
+    assert.equal(checkAuthorizationEntry(p,resource,client,callback),'invalid_request');
+  }
+});

@@ -15,20 +15,24 @@ import urllib.parse
 import urllib.request
 import uuid
 from html.parser import HTMLParser
+from confidential_client import confidential_client
 
 ROOT = pathlib.Path(os.environ["LAB_DIR"])
 ISSUER = "https://localhost:18443/realms/smm-lab"
 RESOURCE = "https://social.example.test/mcp"
-CALLBACK = "http://127.0.0.1:18444/callback"
-RP = "smm-lab-rp"
+CONFIDENTIAL = os.environ.get("SMM_CONFIDENTIAL_CLIENT") == "1"
+CALLBACK = "https://chatgpt.com/connector/oauth/smm-ci-fixture" if CONFIDENTIAL else "http://127.0.0.1:18444/callback"
+RP = "smm-chatgpt" if CONFIDENTIAL else "smm-lab-rp"
 RS = RESOURCE
 OTHER = "smm-lab-unrelated"
 SCOPE = "social:read"
 STAGING = os.environ.get("SMM_STAGING_E2E") == "1"
-REQUESTED_SCOPES = SCOPE + " social:draft" if STAGING else SCOPE
+REQUESTED_SCOPES = SCOPE + " social:draft" if STAGING and not CONFIDENTIAL else SCOPE
 
 def prepare():
     data = {"password": secrets.token_hex(32), "clientSecret": secrets.token_hex(32), "otherSecret": secrets.token_hex(32), "subject": str(uuid.uuid4())}
+    if CONFIDENTIAL:
+        data["rpSecret"] = secrets.token_hex(32)
     (ROOT / "private.json").write_text(json.dumps(data))
     (ROOT / "private.json").chmod(0o600)
     realm = {
@@ -67,6 +71,8 @@ def prepare():
              "serviceAccountsEnabled": False, "defaultClientScopes": [], "optionalClientScopes": []}
         ]
     }
+    if CONFIDENTIAL:
+        realm["clients"][0] = confidential_client(CALLBACK, data["rpSecret"])
     if os.environ.get("SMM_PRIVATE_COMPOSE") == "1":
         password = secrets.token_hex(32)
         (ROOT / "postgres.env").write_text("POSTGRES_USER=smmidentity\nPOSTGRES_DB=smmidentity\nPOSTGRES_PASSWORD="+password+"\n")
@@ -76,7 +82,8 @@ def prepare():
     if STAGING:
         realm["clientScopes"].append({"name": "social:draft", "protocol": "openid-connect",
             "attributes": {"include.in.token.scope": "true"}})
-        realm["clients"][0]["optionalClientScopes"].append("social:draft")
+        if not CONFIDENTIAL:
+            realm["clients"][0]["optionalClientScopes"].append("social:draft")
         root_password = secrets.token_hex(32)
         db_password = secrets.token_hex(32)
         database = "smm_staging_ci"
@@ -113,12 +120,12 @@ def verify():
     def session():
         return urllib.request.build_opener(urllib.request.HTTPSHandler(context=context),
             urllib.request.HTTPCookieProcessor(http.cookiejar.CookieJar()), NoRedirect())
-    def send(opener, url, fields=None):
+    def send(opener, url, fields=None, headers=None):
         # Only the disposable TLS origin is contacted. Callback is inspected, never followed.
         if not url.startswith(ISSUER + "/"):
             raise RuntimeError("unexpected issuer URL")
         body = urllib.parse.urlencode(fields).encode() if fields is not None else None
-        req = urllib.request.Request(url, data=body)
+        req = urllib.request.Request(url, data=body, headers=headers or {})
         try:
             with opener.open(req, timeout=15) as res:
                 return res.status, res.headers, res.read(262144).decode()
@@ -211,9 +218,12 @@ def verify():
         q = urllib.parse.parse_qs(urllib.parse.urlparse(location).query)
         assert q.get("state") == [state] and "code" in q, "authorization code missing"
         return q["code"][0], verifier
-    def exchange(code, verifier, resource=RESOURCE):
+    def client_headers(secret=None):
+        if not CONFIDENTIAL: return {}
+        return {"Authorization": "Basic "+base64.b64encode((RP+":"+(secret if secret is not None else data["rpSecret"])).encode()).decode()}
+    def exchange(code, verifier, resource=RESOURCE, secret=None):
         status, _, body = send(session(), token_url, dict(grant_type="authorization_code",
-            client_id=RP, code=code, code_verifier=verifier, redirect_uri=CALLBACK, resource=resource))
+            client_id=RP, code=code, code_verifier=verifier, redirect_uri=CALLBACK, resource=resource), client_headers(secret))
         return status, json.loads(body)
     code, verifier = new_code()
     status, result = exchange(code, verifier)
@@ -226,7 +236,23 @@ def verify():
     subprocess.run(["node", "--experimental-strip-types", "scripts/issuer-policy-check.ts"],
                    input=json.dumps(input_data), text=True, check=True)
     print("PASS: real issuer token accepted by MCP resource policy; apply denied", flush=True)
-    if STAGING:
+    if CONFIDENTIAL:
+        subprocess.run(["node", "--experimental-strip-types", "scripts/confidential-connection-check.ts"],
+                       input=json.dumps(input_data), text=True, check=True)
+        code, verifier = new_code()
+        status, rejected = exchange(code, verifier, secret=secrets.token_hex(32))
+        assert status in (400,401) and rejected.get("error") in ("invalid_client","unauthorized_client"), "wrong client secret not rejected"
+        print("PASS: wrong confidential client secret rejected")
+        assert result.get("refresh_token"), "refresh token missing"
+        status, _, body = send(session(), token_url, dict(grant_type="refresh_token",client_id=RP,
+            refresh_token=result["refresh_token"],resource=RESOURCE),client_headers())
+        refreshed=json.loads(body)
+        assert status==200 and refreshed.get("access_token"), "refresh failed"
+        input_data["token"]=refreshed["access_token"]
+        subprocess.run(["node", "--experimental-strip-types", "scripts/confidential-connection-check.ts"],
+                       input=json.dumps(input_data), text=True, check=True)
+        print("PASS: refreshed confidential token accepted by read-only MCP")
+    elif STAGING:
         subprocess.run(["node", "--experimental-strip-types", "scripts/staging-e2e-check.ts"],
                        input=json.dumps({"token": result["access_token"]}), text=True, check=True)
     code, verifier = new_code()
