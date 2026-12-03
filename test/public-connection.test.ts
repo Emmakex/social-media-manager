@@ -2,7 +2,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { origin,resource,issuer,clientId,selectRoute,validOAuthForm,authorizationMetadata,authorizationPath,tokenPath,revocationPath,introspectionPath,asMetadataPath } from '../src/runtime/connection-routing.ts';
-import { parseResourceConfig,parseDraftConnectionConfig } from '../src/runtime/public-connection.ts';
+import { parseResourceConfig,parseDraftConnectionConfig,parseOwnerReviewConfig } from '../src/runtime/public-connection.ts';
 const callback='https://chatgpt.com/connector/oauth/smm-ci-fixture';
 const basic='Basic '+Buffer.from(clientId+':synthetic-secret').toString('base64');
 const params=()=>new URLSearchParams({resource,client_id:clientId,response_type:'code',redirect_uri:callback,scope:'social:read',state:'synthetic',code_challenge:'a'.repeat(43),code_challenge_method:'S256'});
@@ -64,4 +64,10 @@ test('draft config pins account and local database, rejects publication flags an
   const c={mode:'drafts',publicationEnabled:false,accountId:'linkedin-personal:'+'a'.repeat(64),accountExpiresAt:1000,mongoUri:'mongodb://smm_draft_writer:'+'b'.repeat(64)+'@127.0.0.1:27018/smm_owner_drafts'};
   assert.equal(parseDraftConnectionConfig(c,1000).accountId,c.accountId);
   for(const x of [{...c,publicationEnabled:true},{...c,accountExpiresAt:61},{...c,accountId:'mock'},{...c,mongoUri:c.mongoUri.replace('27018','27017')},{...c,secret:'unexpected'}])assert.throws(()=>parseDraftConnectionConfig(x,1000));
+});
+
+test('owner review configuration refuses submission flag, shared database and plaintext verifier',()=>{
+  const c={mode:'owner-review',publicationEnabled:false,mongoUri:'mongodb://smm_review_writer:'+'a'.repeat(64)+'@127.0.0.1:27018/smm_owner_approvals',verifier:{salt:'b'.repeat(64),digest:'c'.repeat(128)}};
+  assert.equal(parseOwnerReviewConfig(c).mongoUri,c.mongoUri);
+  for(const x of [{...c,publicationEnabled:true},{...c,mongoUri:c.mongoUri.replace('smm_owner_approvals','smm_owner_drafts')},{...c,verifier:'secret'},{...c,password:'secret'}])assert.throws(()=>parseOwnerReviewConfig(x));
 });
