@@ -55,7 +55,10 @@ def verify():
         assert parsed.scheme == "https" and parsed.netloc == "social.kairoseth.com" and parsed.path.startswith("/realms/smm/")
         headers = {"Host": "localhost:18443"}
         if credentials:
-            headers["Authorization"] = "Basic "+base64.b64encode((":".join(credentials)).encode()).decode()
+            # OAuth client_secret_basic form-encodes each credential before joining.
+            # In particular the resource client ID is an HTTPS URI containing a colon.
+            encoded = ":".join(urllib.parse.quote_plus(value, safe="") for value in credentials)
+            headers["Authorization"] = "Basic "+base64.b64encode(encoded.encode("ascii")).decode()
         request = urllib.request.Request(url, data=urllib.parse.urlencode(fields).encode() if fields is not None else None, headers=headers)
         try:
             with op.open(request, timeout=15) as res:
