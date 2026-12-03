@@ -38,3 +38,10 @@ test('resource config pins real issuer and independent owner binding',()=>{
   assert.throws(()=>parseResourceConfig({...c,clientId}));
   assert.throws(()=>parseResourceConfig({...c,publicationEnabled:true}));
 });
+
+test('ChatGPT authorization URL with ui_locales is forwarded without relaxing the allowlist',()=>{
+  const p=params();p.set('ui_locales','es-ES');const url=authorizationPath+'?'+p;
+  assert.deepEqual(selectRoute('GET',url,callback),{target:'issuer',path:url});
+  p.set('request_uri','urn:unexpected');assert.equal(selectRoute('GET',authorizationPath+'?'+p,callback),null);
+  p.delete('request_uri');p.set('redirect_uri',callback+'/');assert.equal(selectRoute('GET',authorizationPath+'?'+p,callback),null);
+});

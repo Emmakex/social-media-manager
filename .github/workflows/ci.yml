@@ -42,7 +42,7 @@ jobs:
           SMM_MONGO_INTEGRATION: '1'
         run: npm run test:integration
   issuer-lab:
-    if: github.ref_name == 'feat/keycloak-issuer-lab' || github.head_ref == 'feat/keycloak-issuer-lab' || github.ref_name == 'feat/staging-real-e2e' || github.head_ref == 'feat/staging-real-e2e' || github.ref_name == 'feat/private-compose-deployment' || github.head_ref == 'feat/private-compose-deployment' || github.ref_name == 'feat/private-ovh-bootstrap' || github.head_ref == 'feat/private-ovh-bootstrap' || github.ref_name == 'feat/ovh-private-smoke' || github.head_ref == 'feat/ovh-private-smoke' || github.ref_name == 'feat/private-runtime-supervision' || github.head_ref == 'feat/private-runtime-supervision' || github.ref_name == 'feat/readonly-connection-gate' || github.head_ref == 'feat/readonly-connection-gate' || github.ref_name == 'feat/chatgpt-confidential-oauth' || github.head_ref == 'feat/chatgpt-confidential-oauth' || github.ref_name == 'feat/public-realm-config' || github.head_ref == 'feat/public-realm-config' || github.ref_name == 'feat/public-realm-import-lab' || github.head_ref == 'feat/public-realm-import-lab' || github.ref_name == 'feat/public-connection-runtime' || github.head_ref == 'feat/public-connection-runtime'
+    if: github.ref_name == 'feat/keycloak-issuer-lab' || github.head_ref == 'feat/keycloak-issuer-lab' || github.ref_name == 'feat/staging-real-e2e' || github.head_ref == 'feat/staging-real-e2e' || github.ref_name == 'feat/private-compose-deployment' || github.head_ref == 'feat/private-compose-deployment' || github.ref_name == 'feat/private-ovh-bootstrap' || github.head_ref == 'feat/private-ovh-bootstrap' || github.ref_name == 'feat/ovh-private-smoke' || github.head_ref == 'feat/ovh-private-smoke' || github.ref_name == 'feat/private-runtime-supervision' || github.head_ref == 'feat/private-runtime-supervision' || github.ref_name == 'feat/readonly-connection-gate' || github.head_ref == 'feat/readonly-connection-gate' || github.ref_name == 'feat/chatgpt-confidential-oauth' || github.head_ref == 'feat/chatgpt-confidential-oauth' || github.ref_name == 'feat/public-realm-config' || github.head_ref == 'feat/public-realm-config' || github.ref_name == 'feat/public-realm-import-lab' || github.head_ref == 'feat/public-realm-import-lab' || github.ref_name == 'feat/public-connection-runtime' || github.head_ref == 'feat/public-connection-runtime' || github.ref_name == 'fix/chatgpt-ui-locales' || github.head_ref == 'fix/chatgpt-ui-locales'
     runs-on: ubuntu-latest
     timeout-minutes: 10
     permissions:
@@ -57,13 +57,13 @@ jobs:
       - run: npm ci --ignore-scripts --no-audit --no-fund
       - name: Isolated real issuer and persistent staging test
         env:
-          SMM_PUBLIC_GATEWAY: ${{ (github.ref_name == 'feat/public-connection-runtime' || github.head_ref == 'feat/public-connection-runtime') && '1' || '0' }}
-          SMM_PUBLIC_REALM_IMPORT: ${{ (github.ref_name == 'feat/public-realm-import-lab' || github.head_ref == 'feat/public-realm-import-lab' || github.ref_name == 'feat/public-connection-runtime' || github.head_ref == 'feat/public-connection-runtime') && '1' || '0' }}
+          SMM_PUBLIC_GATEWAY: ${{ (github.ref_name == 'feat/public-connection-runtime' || github.head_ref == 'feat/public-connection-runtime' || github.ref_name == 'fix/chatgpt-ui-locales' || github.head_ref == 'fix/chatgpt-ui-locales') && '1' || '0' }}
+          SMM_PUBLIC_REALM_IMPORT: ${{ (github.ref_name == 'feat/public-realm-import-lab' || github.head_ref == 'feat/public-realm-import-lab' || github.ref_name == 'feat/public-connection-runtime' || github.head_ref == 'feat/public-connection-runtime' || github.ref_name == 'fix/chatgpt-ui-locales' || github.head_ref == 'fix/chatgpt-ui-locales') && '1' || '0' }}
           SMM_STAGING_E2E: '1'
           SMM_PRIVATE_COMPOSE: '1'
         run: bash scripts/issuer-lab.sh
       - name: Confidential ChatGPT-shaped OAuth callback and refresh
-        if: github.ref_name == 'feat/chatgpt-confidential-oauth' || github.head_ref == 'feat/chatgpt-confidential-oauth' || github.ref_name == 'feat/public-realm-config' || github.head_ref == 'feat/public-realm-config' || github.ref_name == 'feat/public-realm-import-lab' || github.head_ref == 'feat/public-realm-import-lab' || github.ref_name == 'feat/public-connection-runtime' || github.head_ref == 'feat/public-connection-runtime'
+        if: github.ref_name == 'feat/chatgpt-confidential-oauth' || github.head_ref == 'feat/chatgpt-confidential-oauth' || github.ref_name == 'feat/public-realm-config' || github.head_ref == 'feat/public-realm-config' || github.ref_name == 'feat/public-realm-import-lab' || github.head_ref == 'feat/public-realm-import-lab' || github.ref_name == 'feat/public-connection-runtime' || github.head_ref == 'feat/public-connection-runtime' || github.ref_name == 'fix/chatgpt-ui-locales' || github.head_ref == 'fix/chatgpt-ui-locales'
         env:
           SMM_CONFIDENTIAL_CLIENT: '1'
           SMM_STAGING_E2E: '1'
