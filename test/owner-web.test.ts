@@ -30,13 +30,14 @@ test('owner web requires same-origin login, secure session, exact CSRF and expli
     approve:async(ctx,di,pi,hi)=>{assert.equal(ctx.channel,'owner-ui');assert.equal(di,d);assert.equal(pi,p);assert.equal(hi,h);approvals++;return {draftId:di,planId:pi,state:'approved',hash:hi,expiresAt:2000};}
   });
   const url='/owner/review?draftId='+d+'&planId='+p;
-  const get=await web.handle({method:'GET',url});assert.match(get.body,/Acceso del propietario/);assert.equal(approvals,0);
+  const get=await web.handle({method:'GET',url});assert.match(get.body,/Acceso del propietario/);assert.equal(approvals,0);assert.equal(get.headers['referrer-policy'],'strict-origin');assert.match(get.body,/<meta name="referrer" content="strict-origin">/);
   const login={method:'POST',url:'/owner/login',origin,contentType:'application/x-www-form-urlencoded',body:new URLSearchParams({draftId:d,planId:p,password}).toString()};
   assert.equal((await web.handle({...login,origin:'https://other.example'})).status,403);
+  assert.equal((await web.handle({...login,origin:'null'})).status,403);
   const session=await web.handle(login);assert.equal(session.status,303);assert.equal(session.headers.location,url);
   assert.match(session.headers['set-cookie'],/Secure; HttpOnly; SameSite=Strict/);
   const cookie=session.headers['set-cookie'].split(';')[0];
-  const review=await web.handle({method:'GET',url,cookie});assert.equal(review.status,200);assert.ok(review.body.includes('&lt;script&gt;'));
+  const review=await web.handle({method:'GET',url,cookie});assert.equal(review.status,200);assert.ok(review.body.includes('&lt;script&gt;'));assert.equal(review.headers['referrer-policy'],'strict-origin');assert.match(review.body,/<meta name="referrer" content="strict-origin">/);
   const csrf=/name="csrf" value="([a-f0-9]{64})"/.exec(review.body)![1];
   const fields={draftId:d,planId:p,hash:h,csrf,confirm:'yes'};
   const req={method:'POST',url:'/owner/approve',origin,cookie,contentType:'application/x-www-form-urlencoded',body:new URLSearchParams(fields).toString()};
