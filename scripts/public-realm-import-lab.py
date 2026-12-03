@@ -87,6 +87,8 @@ def verify(gateway=False):
     state = secrets.token_hex(24)
     params = dict(client_id=CLIENT,response_type="code",redirect_uri=CALLBACK,scope="social:read",
                   state=state,response_mode="query",code_challenge=challenge,code_challenge_method="S256",resource=RESOURCE)
+    if gateway:
+        params["ui_locales"] = "es-ES"
     status, headers, body = send(op, meta["authorization_endpoint"]+"?"+urllib.parse.urlencode(params))
     assert status == 200, "login form not available"
     form = Form()
