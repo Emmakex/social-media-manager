@@ -1,5 +1,14 @@
 # Kairoseth Social Media Manager
 
+<!-- emmakex-portfolio-overview:v1 -->
+> **EN:** Self-hosted social publishing with official OAuth, MCP, owner approval and provider receipts.
+>
+> **ES:** Publicación social autogestionada mediante OAuth oficial, MCP, aprobación del propietario y recibos del proveedor.
+
+[Public portfolio](https://github.com/Emmakex/Emmakex/blob/main/docs/PORTFOLIO.md) · [Documentation standard](https://github.com/Emmakex/Emmakex/blob/main/docs/DOCUMENTATION_STANDARD.md)
+<!-- /emmakex-portfolio-overview -->
+
+
 Independent, self-hosted social publishing and professional opportunity platform, controlled through a first-party MCP server.
 
 Copyright (c) 2026 Eduardo Yauri. All rights reserved. See [LICENSE](LICENSE).
