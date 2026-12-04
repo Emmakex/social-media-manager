@@ -172,17 +172,17 @@ export async function startPublicConnection(dir:string,caPath:string,port=18081,
     void (async()=>{
       if(req.socket.remoteAddress!=='127.0.0.1'||req.headers.host!==publicHost){reply(res,403,'forbidden');return;}
       if(web&&isOwnerRoute(req.method??'',req.url??'')){await dispatchOwner(req,res,web);return;}
-      const route=selectRoute(req.method??'',req.url??'',callback,mode);
+      const route=selectRoute(req.method??'',req.url??'',callback,mode,fileProbe);
       if(!route){reply(res,404,'not_found');return;}
       if(route.target==='metadata'){
-        res.writeHead(200,{'content-type':'application/json','cache-control':'no-store'});res.end(JSON.stringify(authorizationMetadata(mode)));return;
+        res.writeHead(200,{'content-type':'application/json','cache-control':'no-store'});res.end(JSON.stringify(authorizationMetadata(mode,fileProbe)));return;
       }
       if(Number(req.headers['content-length']??0)>maxBody){reply(res,413,'body_limit');return;}
       const data=await body(req);
       if(req.method!=='POST'&&data.length){reply(res,400,'invalid_request');return;}
       if(route.kind){
         if(!/^application\/x-www-form-urlencoded(?:\s*;|$)/i.test(req.headers['content-type']??'')){reply(res,415,'invalid_request');return;}
-        if(route.kind!=='login'&&!validOAuthForm(route.kind,data.toString('utf8'),callback,req.headers.authorization,mode)){
+        if(route.kind!=='login'&&!validOAuthForm(route.kind,data.toString('utf8'),callback,req.headers.authorization,mode,fileProbe)){
           reply(res,400,'invalid_request');return;
         }
       }
