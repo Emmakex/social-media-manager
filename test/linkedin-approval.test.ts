@@ -3,15 +3,16 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {randomUUID} from 'node:crypto';
 import {ApprovalLedger,type ApprovalPort,type ApprovalRecord} from '../src/storage/linkedin-approval-ledger.ts';
-import {LinkedInApprovalService} from '../src/service/linkedin-approval.ts';
+import {LinkedInApprovalService,parseExecutionGate,type ExecutionGate} from '../src/service/linkedin-approval.ts';
 import {publicationPlanHash,type Aggregate,type StoredPlan} from '../src/storage/mongo-publication.ts';
 import {renderOwnerReview} from '../src/runtime/owner-review.ts';
 import type {Context,Outcome} from '../src/service/publication-service.ts';
 const mcp:Context={actorId:'smm-owner',workspaceId:'smm-owner-workspace',channel:'mcp'},ui:Context={...mcp,channel:'owner-ui'};
 function fixture(){
+  const gate={epoch:'d'.repeat(64),createdAfter:1000};
   let now=1000,calls=0,failFinish=false,account='linkedin-personal:'+'a'.repeat(64),result:Outcome={state:'accepted',providerId:'urn:li:share:123'};
   const draftId=randomUUID(),planId=randomUUID();
-  const fields={id:planId,accountId:account,revision:1,text:'Exact <script>alert(1)</script>',visibility:'PUBLIC' as const,expiresAt:2000};
+  const fields={id:planId,accountId:account,revision:1,text:'Exact <script>alert(1)</script>',visibility:'PUBLIC' as const,expiresAt:901000};
   const p:StoredPlan={...fields,hash:publicationPlanHash(mcp.workspaceId,draftId,fields),state:'planned'};
   const d:Aggregate={_id:draftId,workspaceId:mcp.workspaceId,revision:1,text:p.text,plans:[p]};
   const docs=new Map<string,ApprovalRecord>();
@@ -22,8 +23,8 @@ function fixture(){
       if(failFinish&&doc.state==='submitting')throw Error('disk');
       Object.assign(doc,u.$set);return {modifiedCount:1};}
   };
-  const make=()=>new LinkedInApprovalService({drafts:{read:async()=>structuredClone(d)},ledger:new ApprovalLedger(port),resolveAccount:async()=>account,now:()=>now,submit:async(s)=>{calls++;assert.equal(s.text,p.text);return result;}});
-  return {service:make(),make,d,p,docs,draftId,planId,args:[draftId,planId,p.hash] as const,calls:()=>calls,expire:()=>{now=2000;},change:()=>{account='linkedin-personal:'+'b'.repeat(64);},unknown:()=>{result={state:'unknown'};},fail:()=>{failFinish=true;}};
+  const make=(execution:ExecutionGate|null=gate)=>new LinkedInApprovalService({execution:execution??undefined,drafts:{read:async()=>structuredClone(d)},ledger:new ApprovalLedger(port),resolveAccount:async()=>account,now:()=>now,submit:async(s)=>{calls++;assert.equal(s.text,p.text);return result;}});
+  return {service:make(),make,d,p,docs,draftId,planId,args:[draftId,planId,p.hash] as const,calls:()=>calls,expire:()=>{now=901000;},change:()=>{account='linkedin-personal:'+'b'.repeat(64);},unknown:()=>{result={state:'unknown'};},fail:()=>{failFinish=true;}};
 }
 test('independent owner review and exact approval; ledger contains no post body',async()=>{
   const f=fixture();await assert.rejects(f.service.approve(mcp,...f.args));await assert.rejects(f.service.apply(mcp,...f.args));
@@ -52,4 +53,23 @@ test('owner review HTML escapes text, uses POST and explicit confirmation; no sc
   const f=fixture(),p=await f.service.review(ui,f.draftId,f.planId);
   const html=renderOwnerReview(p,'c'.repeat(64));assert.ok(html.includes('&lt;script&gt;'));assert.ok(!html.includes('<script>'));assert.ok(html.includes('method="post"'));assert.ok(html.includes('name="confirm"'));assert.ok(html.includes('name="csrf"'));
   assert.throws(()=>renderOwnerReview(p,'invalid'));
+});
+
+test('review-only approval and preactivation drafts never become eligible for real execution',async()=>{
+  const f=fixture(),review=f.make(null);
+  assert.equal(review.executionEnabled,false);
+  await review.approve(ui,...f.args);
+  await assert.rejects(review.apply(mcp,...f.args));
+  await assert.rejects(f.service.apply(mcp,...f.args));
+  await assert.rejects(f.make({epoch:'e'.repeat(64),createdAfter:1001}).approve(ui,...f.args));
+  assert.equal(f.calls(),0);
+});
+test('execution epoch is immutable and cannot reuse approval from a different deployment epoch',async()=>{
+  const f=fixture();await f.service.approve(ui,...f.args);
+  await assert.rejects(f.make({epoch:'e'.repeat(64),createdAfter:1000}).apply(mcp,...f.args));
+  assert.equal(f.calls(),0);
+  assert.equal((await f.service.apply(mcp,...f.args)).state,'accepted');
+  assert.equal(f.calls(),1);
+  assert.throws(()=>parseExecutionGate({epoch:'weak',createdAfter:1000}));
+  assert.throws(()=>parseExecutionGate({epoch:'e'.repeat(64),createdAfter:0}));
 });

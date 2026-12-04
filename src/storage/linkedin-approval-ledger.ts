@@ -5,7 +5,7 @@ import type { Collection, Filter, UpdateFilter } from 'mongodb';
 import type { Outcome } from '../service/publication-service.ts';
 export type ApprovalRecord={
   _id:string;draftId:string;workspaceId:string;accountId:string;hash:string;expiresAt:number;
-  approvedBy:string;approvedAt:number;state:'approved'|'submitting'|'accepted'|'failed'|'unknown';
+  approvedBy:string;approvedAt:number;executionEpoch?:string;state:'approved'|'submitting'|'accepted'|'failed'|'unknown';
   claimId?:string;submittedAt?:number;completedAt?:number;providerId?:string;
 };
 type Query=Record<string,unknown>;
@@ -14,7 +14,7 @@ export interface ApprovalPort{
   findOne(filter:Query):Promise<ApprovalRecord|null>;
   updateOne(filter:Query,update:Query):Promise<{modifiedCount:number}>;
 }
-export type ApprovalBinding=Pick<ApprovalRecord,'_id'|'draftId'|'workspaceId'|'accountId'|'hash'|'expiresAt'|'approvedBy'>;
+export type ApprovalBinding=Pick<ApprovalRecord,'_id'|'draftId'|'workspaceId'|'accountId'|'hash'|'expiresAt'|'approvedBy'|'executionEpoch'>;
 export class ApprovalLedger{
   #port:ApprovalPort;
   constructor(port:ApprovalPort){this.#port=port;}

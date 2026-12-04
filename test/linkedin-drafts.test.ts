@@ -2,6 +2,8 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { MongoPublicationStore, type Aggregate, type CollectionPort } from '../src/storage/mongo-publication.ts';
+import { LinkedInApprovalService } from '../src/service/linkedin-approval.ts';
+import { ApprovalLedger,type ApprovalPort,type ApprovalRecord } from '../src/storage/linkedin-approval-ledger.ts';
 import { LinkedInDraftService } from '../src/service/linkedin-drafts.ts';
 import { buildLinkedInDraftServer } from '../src/mcp/linkedin-draft-tools.ts';
 import { McpResourcePolicy } from '../src/auth/mcp-resource.ts';
@@ -74,5 +76,37 @@ test('protected HTTP draft mode never dispatches mock service or publishing, che
     const d=[...f.docs.values()][0];
     const preview=await rpc('social_preview_post',{draftId:d._id,planId:d.plans[0].id},'read');
     assert.equal(preview.status,200);assert.match(await preview.text(),/synthetic protected draft/);
+  }finally{await client.close();await lab.close();}
+});
+
+test('isolated execution HTTP exposes only four tools and requires full OAuth consent plus independent approval',async()=>{
+  const f=fixture(),resource='https://example.com/mcp',issuer='https://example.com/issuer';
+  const docs=new Map<string,ApprovalRecord>();let calls=0;
+  const port:ApprovalPort={
+    async insertOne(x){if(docs.has(x._id))throw Error('duplicate');docs.set(x._id,structuredClone(x));},
+    async findOne(q){const d=docs.get(String(q._id));return d&&Object.entries(q).every(([k,v])=>d[k as keyof ApprovalRecord]===v)?structuredClone(d):null;},
+    async updateOne(q,u){const d=docs.get(String(q._id));if(!d||!Object.entries(q).every(([k,v])=>{const x=d[k as keyof ApprovalRecord];return v&&typeof v==='object'&&'$eq'in v&&'$gt'in v?x===v.$eq&&typeof x==='number'&&x>Number(v.$gt):x===v;}))return {modifiedCount:0};Object.assign(d,u.$set);return {modifiedCount:1};}
+  };
+  const exec=new LinkedInApprovalService({drafts:{read:async(w,id)=>{const d=f.docs.get(id);return d&&d.workspaceId===w?structuredClone(d):null;}},ledger:new ApprovalLedger(port),resolveAccount:async()=>'linkedin-personal:'+'a'.repeat(64),now:()=>1000,execution:{epoch:'d'.repeat(64),createdAfter:1000},submit:async()=>{calls++;return {state:'accepted',providerId:'urn:li:share:123'};}});
+  const policy=new McpResourcePolicy({resource,issuer},{linkedInPublication:true,now:()=>1000,
+    introspect:async(t)=>({active:true,iss:issuer,aud:resource,sub:'subject',exp:100,scope:t==='full'?'social:read social:draft social:apply':t==='bad'?'social:read social:apply':'social:read social:draft'}),
+    resolveBinding:async()=>({...ctx,enabled:true})});
+  const forbidden=new Proxy({} as PublicationService,{get(){throw Error('mock service inaccessible');}});
+  assert.equal((await policy.authorize('Bearer bad','social_apply_publish')).ok,false);
+  assert.equal((await policy.authorize('Bearer read','social_apply_publish')).ok,false);
+  await assert.rejects(startOAuthHttpLab(forbidden,policy,{linkedInDrafts:f.service}));
+  const lab=await startOAuthHttpLab(forbidden,policy,{linkedInDrafts:f.service,linkedInExecution:exec});
+  const client=new Client({name:'execution-test',version:'1'});
+  try{
+    await client.connect(new StreamableHTTPClientTransport(lab.url,{requestInit:{headers:{authorization:'Bearer full'}}}));
+    assert.deepEqual((await client.listTools()).tools.map(t=>t.name).sort(),['social_apply_publish','social_create_draft','social_get_receipt','social_preview_post']);
+    const p=await f.service.create(ctx,'Synthetic execution fixture');
+    const arguments_={draftId:p.draftId,planId:p.planId,hash:p.hash};
+    const apply=()=>client.callTool({name:'social_apply_publish',arguments:arguments_});
+    assert.equal((await apply()).isError,true);assert.equal(calls,0);
+    await exec.approve({...ctx,channel:'owner-ui'},p.draftId,p.planId,p.hash);
+    assert.notEqual((await apply()).isError,true);assert.equal(calls,1);
+    assert.equal((await apply()).isError,true);assert.equal(calls,1);
+    const receipt=await client.callTool({name:'social_get_receipt',arguments:{draftId:p.draftId,planId:p.planId}});assert.match(JSON.stringify(receipt),/urn:li:share:123/);
   }finally{await client.close();await lab.close();}
 });

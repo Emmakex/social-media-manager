@@ -21,6 +21,7 @@ type Dependencies = {
   draftOnly?:boolean;
   connectionOnly?:boolean;
   linkedInDraftOnly?:boolean;
+  linkedInPublication?:boolean;
 };
 type Failure = {ok:false;status:401|403;challenge:string};
 type Success = {ok:true;context:Context;scopes:readonly string[]};
@@ -42,11 +43,13 @@ export class McpResourcePolicy {
     httpsUrl(cfg.issuer);
     if(u.pathname!=='/mcp')throw Error('expected /mcp resource');
     if(deps.linkedInDraftOnly&&(deps.connectionOnly||!deps.draftOnly))throw Error('invalid LinkedIn draft policy');
+    if(deps.linkedInPublication&&(deps.linkedInDraftOnly||deps.connectionOnly||deps.draftOnly))throw Error('invalid LinkedIn execution policy');
     this.#cfg=Object.freeze({...cfg});
     this.#deps=deps;
     this.#metadataUrl=u.origin+'/.well-known/oauth-protected-resource/mcp';
   }
   get linkedInDraftOnly(){return this.#deps.linkedInDraftOnly===true;}
+  get linkedInPublication(){return this.#deps.linkedInPublication===true;}
   get metadataUrl(){return this.#metadataUrl;}
   metadata(){
     return {
@@ -63,6 +66,7 @@ export class McpResourcePolicy {
   async authorize(header:string|undefined,tool?:string):Promise<Success|Failure>{
     // Initialization/discovery calls have no tool scope but still require a valid identity.
     if(this.linkedInDraftOnly&&tool!==undefined&&!['social_create_draft','social_preview_post'].includes(tool))return this.#deny(403);
+    if(this.linkedInPublication&&tool!==undefined&&!['social_create_draft','social_preview_post','social_apply_publish','social_get_receipt'].includes(tool))return this.#deny(403);
     if(tool==='social_apply_publish'&&this.#deps.draftOnly)return this.#deny(403);
     if(this.#deps.connectionOnly){
       if(tool!==undefined&&tool!=='social_get_status')return this.#deny(403);
@@ -83,6 +87,11 @@ export class McpResourcePolicy {
     const scopes=claims.scope.split(' ').filter(Boolean);
     if(!scopes.every(s=>scopeSyntax.test(s)))return this.#deny(401);
     if(this.linkedInDraftOnly&&(!scopes.includes('social:read')||scopes.some(s=>!['social:read','social:draft'].includes(s))))return this.#deny(403,'social:read');
+    if(this.linkedInPublication){
+      const allowed=['social:read','social:draft','social:apply'];
+      if(!scopes.includes('social:read')||scopes.some(s=>!allowed.includes(s))||new Set(scopes).size!==scopes.length||
+        (scopes.includes('social:apply')&&!scopes.includes('social:draft')))return this.#deny(403,'social:read');
+    }
     if(required&&!scopes.includes(required))return this.#deny(403,required);
     let binding:Binding|null;
     try{binding=await this.#deps.resolveBinding(this.#cfg.issuer,claims.sub);}catch{return this.#deny(401);}

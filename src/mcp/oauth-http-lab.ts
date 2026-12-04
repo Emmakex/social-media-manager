@@ -5,6 +5,7 @@ import { StreamableHTTPServerTransport } from '@modelcontextprotocol/sdk/server/
 import { buildMockMcpServer } from './http-lab.ts';
 import { buildLinkedInDraftServer } from './linkedin-draft-tools.ts';
 import type { LinkedInDraftService } from '../service/linkedin-drafts.ts';
+import type { LinkedInApprovalService } from '../service/linkedin-approval.ts';
 import { buildConnectionStatusServer } from './connection-status.ts';
 import { McpResourcePolicy } from '../auth/mcp-resource.ts';
 import type { PublicationService } from '../service/publication-service.ts';
@@ -25,12 +26,15 @@ async function parse(req:IncomingMessage){
   return JSON.parse(Buffer.concat(chunks).toString('utf8')) as unknown;
 }
 const permitted=new Set(['initialize','notifications/initialized','ping','tools/list','tools/call']);
-export async function startOAuthHttpLab(service:PublicationService,policy:McpResourcePolicy,options:Readonly<{port?:number;draftOnly?:boolean;connectionOnly?:boolean;linkedInDrafts?:LinkedInDraftService}>={}){
+export async function startOAuthHttpLab(service:PublicationService,policy:McpResourcePolicy,options:Readonly<{port?:number;draftOnly?:boolean;connectionOnly?:boolean;linkedInDrafts?:LinkedInDraftService;linkedInExecution?:LinkedInApprovalService}>={}){
   const port=options.port??0;
   if(!Number.isInteger(port)||port<0||port>65535)throw Error('invalid port');
   const draftOnly=options.draftOnly===true;
   const connectionOnly=options.connectionOnly===true;
-  if(Boolean(options.linkedInDrafts)!==policy.linkedInDraftOnly||(options.linkedInDrafts&&(!draftOnly||connectionOnly)))throw Error('LinkedIn draft mode mismatch');
+  if(Boolean(options.linkedInExecution)!==policy.linkedInPublication||
+    (options.linkedInExecution&&(!options.linkedInDrafts||!options.linkedInExecution.executionEnabled||draftOnly||connectionOnly||policy.linkedInDraftOnly)))throw Error('LinkedIn execution mode mismatch');
+  if(Boolean(options.linkedInDrafts)!==(policy.linkedInDraftOnly||policy.linkedInPublication)||
+    (policy.linkedInDraftOnly&&(!draftOnly||connectionOnly)))throw Error('LinkedIn draft mode mismatch');
   let host='';
   const metadataPath=new URL(policy.metadataUrl).pathname;
   const server=createServer({requestTimeout:10000},(req,res)=>{
@@ -67,7 +71,7 @@ export async function startOAuthHttpLab(service:PublicationService,policy:McpRes
       }
       const result=await policy.authorize(req.headers.authorization,tool);
       if(!result.ok){deny(result);return;}
-      const mcp=options.linkedInDrafts?buildLinkedInDraftServer(options.linkedInDrafts,result.context):connectionOnly?buildConnectionStatusServer():buildMockMcpServer(service,result.context,!draftOnly);
+      const mcp=options.linkedInDrafts?buildLinkedInDraftServer(options.linkedInDrafts,result.context,options.linkedInExecution):connectionOnly?buildConnectionStatusServer():buildMockMcpServer(service,result.context,!draftOnly);
       const transport=new StreamableHTTPServerTransport({sessionIdGenerator:undefined,enableJsonResponse:true});
       const close=()=>{void mcp.close().catch(()=>{});};
       res.once('close',close);
