@@ -1,0 +1,32 @@
+// Copyright (c) 2026 Eduardo Yauri. All rights reserved.
+// Isolated diagnostic only. Never fetch, persist or echo file IDs or signed URLs.
+// A well-shaped reference is NOT proof of provenance, access or image validity.
+import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
+import { z } from 'zod';
+import type { Context } from '../service/publication-service.ts';
+type Access=Readonly<{context:Context;scopes:readonly string[]}>;
+export function buildChatGPTFileProbe(authorize:()=>Promise<Access>){
+  const server=new McpServer({name:'kairoseth-chatgpt-file-probe',version:'0.1.0'});
+  server.registerTool('social_check_image_reference',{
+    description:'Diagnostic only: check whether ChatGPT supplies a file reference for the exact image selected by the user or generated in this conversation. Use the actual host-provided file parameter; never invent a file ID or URL. No download, storage or publication.',
+    inputSchema:z.strictObject({image:z.strictObject({
+      download_url:z.string().min(1).max(8192),
+      file_id:z.string().min(1).max(512),
+      mime_type:z.string().max(128).optional(),
+      file_name:z.string().max(512).optional()
+    })}),
+    annotations:{readOnlyHint:true,destructiveHint:false,idempotentHint:true,openWorldHint:false},
+    _meta:{'openai/fileParams':['image'],securitySchemes:[{type:'oauth2',scopes:['social:read']}]}
+  },async({image})=>{
+    try{
+      const a=await authorize(),c=a.context;
+      if(c.actorId!=='smm-owner'||c.workspaceId!=='smm-owner-workspace'||c.channel!=='mcp'||!a.scopes.includes('social:read'))throw Error('forbidden');
+      const u=new URL(image.download_url);
+      if(u.protocol!=='https:'||u.username||u.password||u.hash||/[\x00-\x20\x7f\\]/.test(image.download_url))throw Error('invalid reference');
+      const mime=image.mime_type==='image/png'||image.mime_type==='image/jpeg'||image.mime_type==='image/webp'?image.mime_type:null;
+      const result={referenceReceived:true,declaredImageMime:mime,bytesRetrieved:false,provenanceVerified:false,publicationEnabled:false};
+      return {content:[{type:'text' as const,text:JSON.stringify(result)}]};
+    }catch{return {isError:true,content:[{type:'text' as const,text:'Image reference rejected or unavailable.'}]};}
+  });
+  return server;
+}
