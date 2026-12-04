@@ -95,7 +95,8 @@ async function body(req:IncomingMessage){
   for await(const part of req){const b=Buffer.from(part);size+=b.length;if(size>maxBody)throw Error('body limit');chunks.push(b);}
   return Buffer.concat(chunks);
 }
-export async function startPublicConnection(dir:string,caPath:string,port=18081,mode:ConnectionMode='status',ownerReview=false){
+export async function startPublicConnection(dir:string,caPath:string,port=18081,mode:ConnectionMode='status',ownerReview=false,fileProbe=false){
+  if(fileProbe&&(mode!=='status'||ownerReview))throw Error('file probe requires status-only mode');
   const publishing=mode==='publication';
   if(ownerReview&&mode==='status')throw Error('owner review requires draft mode');
   if(publishing&&!ownerReview)throw Error('publication requires owner review');
@@ -120,7 +121,7 @@ export async function startPublicConnection(dir:string,caPath:string,port=18081,
     });
   });
   const policy=new McpResourcePolicy({resource,issuer},{introspect,
-    resolveBinding:async(i,s)=>i===issuer&&s===cfg.subject?{actorId:cfg.actorId,workspaceId:cfg.workspaceId,enabled:true}:null,connectionOnly:mode==='status',draftOnly:!publishing,linkedInDraftOnly:mode==='drafts',linkedInPublication:publishing});
+    resolveBinding:async(i,s)=>i===issuer&&s===cfg.subject?{actorId:cfg.actorId,workspaceId:cfg.workspaceId,enabled:true}:null,connectionOnly:mode==='status',draftOnly:!publishing,fileProbe,linkedInDraftOnly:mode==='drafts',linkedInPublication:publishing});
   const forbidden=new Proxy({} as PublicationService,{get(){throw Error('publication service inaccessible');}});
   // Status and draft modes never load provider credentials.
   const draftConfig=mode!=='status'?await readDraftConnectionConfig(dir):undefined;
@@ -162,7 +163,7 @@ export async function startPublicConnection(dir:string,caPath:string,port=18081,
     }
   }catch(e){try{await reviewDb?.close();}finally{await db?.close();}throw e;}
   let inner:Awaited<ReturnType<typeof startOAuthHttpLab>>;
-  try{inner=await startOAuthHttpLab(forbidden,policy,{connectionOnly:mode==='status',draftOnly:!publishing,linkedInDrafts,linkedInExecution:execution});}
+  try{inner=await startOAuthHttpLab(forbidden,policy,{connectionOnly:mode==='status',draftOnly:!publishing,fileProbe,linkedInDrafts,linkedInExecution:execution});}
   catch(e){try{await reviewDb?.close();}finally{await db?.close();}throw e;}
   let active=0;
   const server=createServer({requestTimeout:10000,maxHeaderSize:16384},(req,res)=>{
@@ -213,12 +214,12 @@ export async function startPublicConnection(dir:string,caPath:string,port=18081,
   return {port:addr.port,close:async()=>{const closing=new Promise<void>((ok,fail)=>server.close(e=>e?fail(e):ok()));server.closeAllConnections();try{await closing;}finally{try{await inner.close();}finally{try{await reviewDb?.close();}finally{await db?.close();}}}}};
 }
 async function main(){
-  if(process.getuid?.()===0||!(process.argv.length===4||(process.argv.length===5&&['--drafts','--owner-review','--publication'].includes(process.argv[4]))))throw Error('run as unprivileged operator with private directory and CA');
+  if(process.getuid?.()===0||!(process.argv.length===4||(process.argv.length===5&&['--drafts','--owner-review','--publication','--file-probe'].includes(process.argv[4]))))throw Error('run as unprivileged operator with private directory and CA');
   const publishing=process.argv[4]==='--publication';
   const ownerReview=process.argv[4]==='--owner-review'||publishing;
   const mode=publishing?'publication':process.argv[4]==='--drafts'||ownerReview?'drafts':'status';
-  const app=await startPublicConnection(process.argv[2],process.argv[3],18081,mode,ownerReview);
-  console.log('PUBLIC_CONNECTION_LOOPBACK_READY: 127.0.0.1:'+app.port+'; mode='+mode+'; owner review='+ownerReview+'; publication '+(publishing?'enabled':'disabled'));
+  const app=await startPublicConnection(process.argv[2],process.argv[3],18081,mode,ownerReview,process.argv[4]==='--file-probe');
+  console.log('PUBLIC_CONNECTION_LOOPBACK_READY: 127.0.0.1:'+app.port+'; mode='+mode+'; file probe='+(process.argv[4]==='--file-probe')+'; owner review='+ownerReview+'; publication '+(publishing?'enabled':'disabled'));
   let closing=false;const stop=()=>{if(closing)return;closing=true;void app.close().catch(()=>{process.exitCode=1;});};
   process.on('SIGTERM',stop);process.on('SIGINT',stop);
 }
