@@ -58,7 +58,7 @@ export class McpResourcePolicy {
     return {
       resource:this.#cfg.resource,
       authorization_servers:[this.#cfg.issuer],
-      scopes_supported:this.#deps.connectionOnly?['social:read']:[...new Set(Object.values(toolScopes))].filter(s=>!this.#deps.draftOnly||s!=='social:apply'),
+      scopes_supported:this.fileProbe?['social:read','social:draft','social:apply']:this.#deps.connectionOnly?['social:read']:[...new Set(Object.values(toolScopes))].filter(s=>!this.#deps.draftOnly||s!=='social:apply'),
       bearer_methods_supported:['header']
     };
   }
@@ -90,7 +90,7 @@ export class McpResourcePolicy {
     const scopes=claims.scope.split(' ').filter(Boolean);
     if(!scopes.every(s=>scopeSyntax.test(s)))return this.#deny(401);
     if(this.linkedInDraftOnly&&(!scopes.includes('social:read')||scopes.some(s=>!['social:read','social:draft'].includes(s))))return this.#deny(403,'social:read');
-    if(this.linkedInPublication){
+    if(this.linkedInPublication||this.fileProbe){
       const allowed=['social:read','social:draft','social:apply'];
       if(!scopes.includes('social:read')||scopes.some(s=>!allowed.includes(s))||new Set(scopes).size!==scopes.length||
         (scopes.includes('social:apply')&&!scopes.includes('social:draft')))return this.#deny(403,'social:read');
