@@ -48,3 +48,33 @@ test('owner web requires same-origin login, secure session, exact CSRF and expli
   assert.equal((await web.handle(req)).status,200);assert.equal(approvals,1);
   assert.equal((await web.handle(req)).status,403);assert.equal(approvals,1);
 });
+
+test('owner review canonicalizes only exact ChatGPT attribution without side effects',async()=>{
+  let reviews=0,approvals=0,logins=0;
+  const sessions=new OwnerSessions(async()=>{logins++;return true;},()=>1000);
+  const web=new OwnerWeb(sessions,{
+    review:async()=>{reviews++;throw Error('must not review');},
+    approve:async()=>{approvals++;throw Error('must not approve');}
+  });
+  const url='/owner/review?draftId='+d+'&planId='+p;
+  const tracked=await web.handle({method:'GET',url:url+'&utm_source=chatgpt.com'});
+  assert.equal(tracked.status,303);
+  assert.equal(tracked.headers.location,url);
+  assert.equal(tracked.headers['cache-control'],'no-store');
+  assert.equal(tracked.headers['set-cookie'],undefined);
+  for(const suffix of [
+    '&utm_source=other.example',
+    '&utm_source=chatgpt.com&utm_source=chatgpt.com',
+    '&utm_source=chatgpt.com&next=https://evil.example',
+    '&utm_source=chatgpt.com&draftId='+d,
+    '&utm_medium=chat',
+    '&hash='+h
+  ])assert.equal((await web.handle({method:'GET',url:url+suffix})).status,403);
+  assert.equal((await web.handle({method:'GET',url:'/owner/review?draftId=invalid&planId='+p+'&utm_source=chatgpt.com'})).status,403);
+  assert.equal((await web.handle({method:'GET',url:url+'&utm_source=chatgpt.com',body:'x'})).status,403);
+  for(const route of ['/owner/login','/owner/approve']){
+    assert.equal((await web.handle({method:'POST',url:route+'?utm_source=chatgpt.com',origin,contentType:'application/x-www-form-urlencoded',body:new URLSearchParams({draftId:d,planId:p,password}).toString()})).status,403);
+  }
+  assert.equal((await web.handle({method:'POST',url:'/owner/login',origin,contentType:'application/x-www-form-urlencoded',body:new URLSearchParams({draftId:d,planId:p,password,utm_source:'chatgpt.com'}).toString()})).status,403);
+  assert.equal(reviews,0);assert.equal(approvals,0);assert.equal(logins,0);
+});
