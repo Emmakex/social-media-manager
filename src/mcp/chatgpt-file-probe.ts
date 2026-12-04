@@ -7,6 +7,10 @@ import type { Context } from '../service/publication-service.ts';
 type Access=Readonly<{context:Context;scopes:readonly string[]}>;
 export function buildChatGPTFileProbe(authorize:()=>Promise<Access>){
   const server=new McpServer({name:'kairoseth-chatgpt-file-probe',version:'0.1.0'});
+  registerChatGPTFileProbe(server,authorize);
+  return server;
+}
+export function registerChatGPTFileProbe(server:McpServer,authorize:()=>Promise<Access>){
   server.registerTool('social_check_image_reference',{
     description:'Diagnostic only: check whether ChatGPT supplies a file reference for the exact image selected by the user or generated in this conversation. Use the actual host-provided file parameter; never invent a file ID or URL. No download, storage or publication.',
     inputSchema:z.strictObject({image:z.strictObject({
@@ -28,5 +32,4 @@ export function buildChatGPTFileProbe(authorize:()=>Promise<Access>){
       return {content:[{type:'text' as const,text:JSON.stringify(result)}]};
     }catch{return {isError:true,content:[{type:'text' as const,text:'Image reference rejected or unavailable.'}]};}
   });
-  return server;
 }
