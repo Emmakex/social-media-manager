@@ -1,0 +1,41 @@
+# LinkedIn personal single-image publishing — phase 9 workstream
+
+## Phase 8 deployment evidence (2026-12-04)
+
+Operator output for release d11383759ae2ee13ead4abbea107c2d2bf79d299 recorded 89/89 unit tests, active service, new execution epoch, canonical ChatGPT review redirect, rejection of unknown parameters and unauthenticated MCP access, and no new publication. A transient 502 during restart cleared. Subsequent MCP receipt lookup retained accepted, verified false, reconciliationRequired false. The owner previously confirmed visible publication. No private deployment paths or IDs are included.
+
+This workstream numbering follows the current production delivery sequence; it refines the media gate in the original roadmap, not a claim that the original career/business/scheduling gates are completed.
+
+## Scope and provider compatibility
+
+First increment: one static JPEG or PNG and optional accessibility alt text with personal LinkedIn commentary. Keep text-only production contracts unchanged. No video, multi-image, organization accounts, scheduling, paid services or new OAuth grants in this increment.
+
+Current text adapter uses the documented self-service Share on LinkedIn v2 ugcPosts flow. Evaluate the matching assets registration and image upload flow against existing app product access first. LinkedIn also documents versioned REST Images and Posts APIs; their availability to this app is not yet demonstrated. Select one supported transport after explicit compatibility evidence; never fall back automatically across providers or API families. w_member_social is a write permission, not assurance of read-back access.
+
+Official references:
+- https://learn.microsoft.com/en-us/linkedin/consumer/integrations/self-serve/share-on-linkedin
+- https://learn.microsoft.com/en-us/linkedin/marketing/community-management/shares/images-api
+- https://learn.microsoft.com/en-us/linkedin/marketing/community-management/shares/posts-api
+
+## Private ingestion and immutable approval
+
+- Prefer an authenticated owner upload of bytes to a private OVH store; do not assume ChatGPT exposes generated attachment bytes to this MCP. Later evaluate an authorized attachment bridge with short-lived capabilities. No arbitrary remote URL retrieval or publicly accessible storage.
+- Proposed conservative initial limits: 5 MiB, 16 megapixels, one static JPEG/PNG. Check signatures and fully decode in a bounded isolated process, reject malformed or animated files, strip metadata by controlled normalization, and bind the actual final image bytes with SHA-256. Select and audit decoder dependencies before implementation.
+- Use workspace-bound opaque asset IDs, private permissions, retention/cleanup and authenticated preview of the same normalized bytes. Never put base64 or image bytes into public repo, tool logs or permanent receipt.
+- Add a versioned immutable media plan covering text, image digest, length, format, alt text, owner/account, visibility, expiry and schema version. Never reinterpret or invalidate old text receipts by changing their hash schema.
+- Review exact image and text together in owner browser, with accessible alt text, existing independent login and single-use CSRF challenge. Verify digest again immediately before claiming and submitting. Any change requires new review.
+
+## Submission and failure handling
+
+Keep new execution disabled until separate production approval. A durable exclusive claim precedes all external writes. Reverify owner credentials, expiry and image integrity. Register upload with LinkedIn, validate the returned official HTTPS upload destination against the chosen documented contract, prevent redirects and credential forwarding to untrusted hosts, upload exact bytes, persist bounded progress metadata, and send at most one final create-post request. Do not retry unknown outcomes or silently publish text without the approved image. Define orphan asset reconciliation and cleanup; retain receipt metadata separately from transient image data.
+
+## Delivery gates
+
+1. Confirm official API contract and current app capability without posting.
+2. Build offline asset validation/storage and versioned hash; test corruption, limits, authorization, cleanup and races.
+3. Build mocked upload transport; test URL validation, errors, no fallback, expiry, concurrent claims and uncertain final outcome.
+4. Add private owner preview and gated MCP tools, test exact image binding and text compatibility.
+5. CI plus isolated integration; validate actual image transfer route and data retention.
+6. Controlled production pilot only with new explicit approval, one image post, receipt and owner visual confirmation.
+
+Current status: design only. No image transport, grants, new public tools or production change authorized by this document.
