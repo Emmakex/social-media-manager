@@ -43,7 +43,15 @@ export class OwnerWeb{
     if(u.origin!==origin||u.pathname!==r.url.split('?')[0])return denied();
     const t=token(r.cookie);
     try{
-      if(r.method==='GET'&&u.pathname==='/owner/review'&&!r.body&&exact(u.searchParams,['draftId','planId'])){
+      if(r.method==='GET'&&u.pathname==='/owner/review'&&!r.body){
+        // Only the known ChatGPT attribution parameter is tolerated on the read-only entry route.
+        // Redirect to a canonical URL before any authentication, review or challenge issuance.
+        if(exact(u.searchParams,['draftId','planId','utm_source'])&&u.searchParams.get('utm_source')==='chatgpt.com'){
+          const d=u.searchParams.get('draftId'),p=u.searchParams.get('planId');
+          if(!id(d)||!id(p))return denied();
+          return reply(303,'',{location:reviewPath(d,p)});
+        }
+        if(!exact(u.searchParams,['draftId','planId']))return denied();
         const d=u.searchParams.get('draftId'),p=u.searchParams.get('planId');
         if(!id(d)||!id(p))return denied();
         if(!this.#sessions.authenticated(t))return loginPage(d,p);
