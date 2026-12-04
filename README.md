@@ -21,6 +21,8 @@ No paid social management subscription is required by design. External API acces
 
 ## Status
 
-Phase 1: architecture baseline. No live server, account connection, scheduler or publication capability has been implemented or certified yet.
+LinkedIn personal text publishing: first end-to-end production pilot completed on 2026-12-04 using the ChatGPT MCP connection, separate owner approval and official LinkedIn API. The provider accepted the submission, a subsequent receipt lookup returned the same accepted state, and the owner confirmed visibility on their profile. This is a scoped operational milestone, not an external security certification. See [production pilot evidence and limitations](docs/linkedin-production-pilot.md).
+
+Scheduling, media uploads, company pages, additional networks, analytics and commercial opportunity workflows are not certified by this pilot.
 
 Do not store tokens, CVs, personal contact data, prospect records, customer data or deployment secrets in this public repository.
