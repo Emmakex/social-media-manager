@@ -88,3 +88,9 @@ jobs:
           python -c "import PIL,platform,sys; assert PIL.__version__ == '13.0.0'; assert sys.version_info[:2] == (3,12); assert platform.machine() == 'x86_64'"
       - name: Run real image normalization tests
         run: python -m unittest discover -s media -p 'test_*.py' -v
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22.16.0'
+      - name: Test real Python to TypeScript private ingestion
+        run: |
+          SMM_MEDIA_PYTHON="$(command -v python)" node --experimental-strip-types --test test/image-ingestion.integration.ts
