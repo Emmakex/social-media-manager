@@ -9,6 +9,7 @@ import { assertDraftExpiry, expiringDraftStore, draftIndex, type ExpiringDraft }
 import { ApprovalLedger, mongoApprovalPort, type ApprovalRecord, type ApprovalBinding } from '../src/storage/linkedin-approval-ledger.ts';
 import { ImageReviewLedger,mongoImageReviewPort,IMAGE_REVIEW_COLLECTION,type ImageReviewRecord } from '../src/storage/image-review-ledger.ts';
 import { parseImagePlan,imagePlanHash } from '../src/core/linkedin-image-plan.ts';
+import { ImageDraftStore,connectImageDraftPort,IMAGE_DRAFT_COLLECTION,IMAGE_DRAFT_TTL_INDEX,type ImageDraftRecord } from '../src/storage/image-draft-storage.ts';
 import { mongoCollectionPort } from '../src/storage/mongo-driver.ts';
 
 // Explicit opt-in; no supplied connection string or production access.
@@ -176,5 +177,25 @@ test('image review evidence persists across actual Mongo clients without executi
     assert.ok(raw);assert.equal(Object.hasOwn(raw,'text'),false);assert.equal(Object.hasOwn(raw,'executionEpoch'),false);
     assert.throws(()=>mongoImageReviewPort(f.a.db(f.name).collection<ImageReviewRecord>('approval_ledger')));
     await assert.rejects(second.receipt('foreign',plan.draftId,plan.planId));
+  }finally{await f.close();}
+});
+
+test('image drafts require dedicated TTL and expire independently of review evidence',async()=>{
+  const f=await fixture();
+  try{
+    const c=f.a.db(f.name).collection<ImageDraftRecord>(IMAGE_DRAFT_COLLECTION);
+    await assert.rejects(connectImageDraftPort(c));
+    await c.createIndex({purgeAt:1},{name:IMAGE_DRAFT_TTL_INDEX,expireAfterSeconds:0});
+    let now=Date.now();
+    const store=new ImageDraftStore(await connectImageDraftPort(c),()=>now);
+    const second=new ImageDraftStore(await connectImageDraftPort(f.b.db(f.name).collection<ImageDraftRecord>(IMAGE_DRAFT_COLLECTION)),()=>now);
+    const p=parseImagePlan({schema:'linkedin-single-image-v1',workspaceId:'smm-owner-workspace',draftId:randomUUID(),planId:randomUUID(),
+      accountId:'linkedin-personal:'+'a'.repeat(64),revision:1,text:'Synthetic draft',visibility:'PUBLIC',expiresAt:now+60000,
+      image:{assetId:randomUUID(),sha256:'b'.repeat(64),byteLength:10,mime:'image/png',width:1,height:1,altText:'Synthetic alt'}});
+    await store.create(p);await assert.rejects(second.create(p));
+    assert.deepEqual(await second.read(p.workspaceId,p.draftId,p.planId),p);
+    const raw=await c.findOne({_id:p.draftId});assert.equal(raw?.purgeAt.getTime(),p.expiresAt);assert.equal(raw?.executionEligible,false);
+    now=p.expiresAt;assert.equal(await second.read(p.workspaceId,p.draftId,p.planId),null);
+    await assert.rejects(connectImageDraftPort(f.a.db(f.name).collection<ImageDraftRecord>('draft_previews')));
   }finally{await f.close();}
 });
