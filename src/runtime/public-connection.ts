@@ -12,8 +12,12 @@ import { McpResourcePolicy } from '../auth/mcp-resource.ts';
 import { startOAuthHttpLab } from '../mcp/oauth-http-lab.ts';
 import { LinkedInDraftService } from '../service/linkedin-drafts.ts';
 import { connectDraftStorage,parseDraftDatabaseUri } from '../storage/linkedin-draft-storage.ts';
-import { LinkedInApprovalService } from '../service/linkedin-approval.ts';
+import { LinkedInApprovalService,parseExecutionGate } from '../service/linkedin-approval.ts';
 import { connectReviewLedger,parseReviewDatabaseUri } from '../storage/linkedin-review-storage.ts';
+import { connectExecutionLedger,parseExecutionDatabaseUri } from '../storage/linkedin-execution-storage.ts';
+import { createLinkedInTextAdapter } from '../providers/linkedin-text.ts';
+import { readOwnerEnrollment } from '../providers/linkedin-enrollment-reader.ts';
+import { homedir } from 'node:os';
 import { OwnerSessions,parseOwnerVerifier,verifyOwnerPassword } from './owner-session.ts';
 import { OwnerWeb } from './owner-web.ts';
 import { dispatchOwner,isOwnerRoute,stripOwnerCookie } from './owner-ingress.ts';
@@ -68,6 +72,14 @@ export function parseOwnerReviewConfig(v:unknown){
   if(Object.keys(o).length!==4||o.mode!=='owner-review'||o.publicationEnabled!==false)throw Error('invalid owner review configuration');
   return Object.freeze({mongoUri:parseReviewDatabaseUri(o.mongoUri),verifier:parseOwnerVerifier(o.verifier)});
 }
+export function parsePublicationConfig(v:unknown,now=Date.now()){
+  if(!v||typeof v!=='object'||Array.isArray(v))throw Error('invalid publication configuration');
+  const o=v as Record<string,unknown>;
+  if(Object.keys(o).length!==4||o.mode!=='linkedin-publication'||o.publicationEnabled!==true)throw Error('publication must be explicitly enabled');
+  const gate=parseExecutionGate(o.gate);
+  if(gate.createdAfter>now)throw Error('activation timestamp is in the future');
+  return Object.freeze({mongoUri:parseExecutionDatabaseUri(o.mongoUri),gate});
+}
 const publicHost=new URL(origin).host;
 const upstreamHost='localhost:18443';
 const maxBody=65536;
@@ -84,8 +96,10 @@ async function body(req:IncomingMessage){
   return Buffer.concat(chunks);
 }
 export async function startPublicConnection(dir:string,caPath:string,port=18081,mode:ConnectionMode='status',ownerReview=false){
-  if(ownerReview&&mode!=='drafts')throw Error('owner review requires draft mode');
-  if(mode!=='status'&&mode!=='drafts')throw Error('invalid connection mode');
+  const publishing=mode==='publication';
+  if(ownerReview&&mode==='status')throw Error('owner review requires draft mode');
+  if(publishing&&!ownerReview)throw Error('publication requires owner review');
+  if(mode!=='status'&&mode!=='drafts'&&mode!=='publication')throw Error('invalid connection mode');
   if(!Number.isInteger(port)||port<0||port>65535)throw Error('invalid port');
   const {cfg,callback}=await readConnectionConfig(dir);
   const ca=await readFile(caPath);const cert=new X509Certificate(ca);
@@ -106,10 +120,10 @@ export async function startPublicConnection(dir:string,caPath:string,port=18081,
     });
   });
   const policy=new McpResourcePolicy({resource,issuer},{introspect,
-    resolveBinding:async(i,s)=>i===issuer&&s===cfg.subject?{actorId:cfg.actorId,workspaceId:cfg.workspaceId,enabled:true}:null,connectionOnly:mode==='status',draftOnly:true,linkedInDraftOnly:mode==='drafts'});
+    resolveBinding:async(i,s)=>i===issuer&&s===cfg.subject?{actorId:cfg.actorId,workspaceId:cfg.workspaceId,enabled:true}:null,connectionOnly:mode==='status',draftOnly:!publishing,linkedInDraftOnly:mode==='drafts',linkedInPublication:publishing});
   const forbidden=new Proxy({} as PublicationService,{get(){throw Error('publication service inaccessible');}});
-  // No LinkedIn credentials or transport in this runtime. Owner-local provisioning records only the account binding and expiry.
-  const draftConfig=mode==='drafts'?await readDraftConnectionConfig(dir):undefined;
+  // Status and draft modes never load provider credentials.
+  const draftConfig=mode!=='status'?await readDraftConnectionConfig(dir):undefined;
   const db=draftConfig?await connectDraftStorage(draftConfig.mongoUri):undefined;
   const resolveAccount=async()=>{
     if(!draftConfig)throw Error('no account binding');
@@ -118,20 +132,37 @@ export async function startPublicConnection(dir:string,caPath:string,port=18081,
       current.accountExpiresAt!==draftConfig.accountExpiresAt)throw Error('draft configuration changed');
     return current.accountId;
   };
-  const linkedInDrafts=db?new LinkedInDraftService({store:db.store,resolveAccount,ownerReview}):undefined;
+  const linkedInDrafts=db?new LinkedInDraftService({store:db.store,resolveAccount,ownerReview,publicationEnabled:publishing}):undefined;
   let reviewDb:Awaited<ReturnType<typeof connectReviewLedger>>|undefined;
   let web:OwnerWeb|undefined;
+  let execution:LinkedInApprovalService|undefined;
   try{
     if(ownerReview){
       if(!db)throw Error('draft storage required');
       const config=parseOwnerReviewConfig(await privateJson(join(dir,'owner-review.json')));
-      reviewDb=await connectReviewLedger(config.mongoUri);
-      const service=new LinkedInApprovalService({drafts:db.store,ledger:reviewDb.ledger,resolveAccount,submit:async()=>{throw Error('provider submission disabled');}});
+      const publication=publishing?parsePublicationConfig(await privateJson(join(dir,'publication.json'))):undefined;
+      const vault=join(homedir(),'.smm-linkedin-personal');
+      if(publication){
+        const enrolled=await readOwnerEnrollment(vault);
+        if(enrolled.accountId!==draftConfig?.accountId||enrolled.expiresAt!==draftConfig?.accountExpiresAt)throw Error('provider binding mismatch');
+      }
+      reviewDb=publication?await connectExecutionLedger(config.mongoUri,publication.mongoUri):await connectReviewLedger(config.mongoUri);
+      const adapter=publication?createLinkedInTextAdapter(vault):undefined;
+      const assertEnabled=async()=>{
+        if(!publication||!adapter)throw Error('provider submission disabled');
+        const current=parsePublicationConfig(await privateJson(join(dir,'publication.json')));
+        if(current.mongoUri!==publication.mongoUri||current.gate.epoch!==publication.gate.epoch||current.gate.createdAfter!==publication.gate.createdAfter)throw Error('publication configuration changed');
+        await resolveAccount();
+        return adapter;
+      };
+      const service=new LinkedInApprovalService({drafts:db.store,ledger:reviewDb.ledger,resolveAccount:async()=>{if(publication)await assertEnabled();return resolveAccount();},
+        execution:publication?.gate,submit:async(snapshot)=>(await assertEnabled()).submit(snapshot)});
+      if(publication)execution=service;
       web=new OwnerWeb(new OwnerSessions(p=>verifyOwnerPassword(config.verifier,p)),service);
     }
   }catch(e){try{await reviewDb?.close();}finally{await db?.close();}throw e;}
   let inner:Awaited<ReturnType<typeof startOAuthHttpLab>>;
-  try{inner=await startOAuthHttpLab(forbidden,policy,{connectionOnly:mode==='status',draftOnly:true,linkedInDrafts});}
+  try{inner=await startOAuthHttpLab(forbidden,policy,{connectionOnly:mode==='status',draftOnly:!publishing,linkedInDrafts,linkedInExecution:execution});}
   catch(e){try{await reviewDb?.close();}finally{await db?.close();}throw e;}
   let active=0;
   const server=createServer({requestTimeout:10000,maxHeaderSize:16384},(req,res)=>{
@@ -170,7 +201,7 @@ export async function startPublicConnection(dir:string,caPath:string,port=18081,
         up.on('error',()=>res.destroy());up.pipe(res);
       };
       const r=mcp?httpRequest({hostname:'127.0.0.1',port:Number(inner.url.port),...opts},response):httpsRequest({...tls,...opts},response);
-      r.setTimeout(15000,()=>r.destroy(Error('timeout')));
+      r.setTimeout(mcp&&publishing?60000:15000,()=>r.destroy(Error('timeout')));
       r.on('error',()=>{if(!res.headersSent&&!res.destroyed)reply(res,502,'upstream_unavailable');else res.destroy();});
       res.once('close',()=>r.destroy());r.end(data);
     })().catch(()=>{if(!res.headersSent&&!res.destroyed)reply(res,400,'invalid_request');else res.destroy();});
@@ -182,11 +213,12 @@ export async function startPublicConnection(dir:string,caPath:string,port=18081,
   return {port:addr.port,close:async()=>{const closing=new Promise<void>((ok,fail)=>server.close(e=>e?fail(e):ok()));server.closeAllConnections();try{await closing;}finally{try{await inner.close();}finally{try{await reviewDb?.close();}finally{await db?.close();}}}}};
 }
 async function main(){
-  if(process.getuid?.()===0||!(process.argv.length===4||(process.argv.length===5&&['--drafts','--owner-review'].includes(process.argv[4]))))throw Error('run as unprivileged operator with private directory and CA');
-  const ownerReview=process.argv[4]==='--owner-review';
-  const mode=process.argv[4]==='--drafts'||ownerReview?'drafts':'status';
+  if(process.getuid?.()===0||!(process.argv.length===4||(process.argv.length===5&&['--drafts','--owner-review','--publication'].includes(process.argv[4]))))throw Error('run as unprivileged operator with private directory and CA');
+  const publishing=process.argv[4]==='--publication';
+  const ownerReview=process.argv[4]==='--owner-review'||publishing;
+  const mode=publishing?'publication':process.argv[4]==='--drafts'||ownerReview?'drafts':'status';
   const app=await startPublicConnection(process.argv[2],process.argv[3],18081,mode,ownerReview);
-  console.log('PUBLIC_CONNECTION_LOOPBACK_READY: 127.0.0.1:'+app.port+'; mode='+mode+'; owner review='+ownerReview+'; publication disabled');
+  console.log('PUBLIC_CONNECTION_LOOPBACK_READY: 127.0.0.1:'+app.port+'; mode='+mode+'; owner review='+ownerReview+'; publication '+(publishing?'enabled':'disabled'));
   let closing=false;const stop=()=>{if(closing)return;closing=true;void app.close().catch(()=>{process.exitCode=1;});};
   process.on('SIGTERM',stop);process.on('SIGINT',stop);
 }

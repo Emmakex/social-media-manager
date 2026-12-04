@@ -2,7 +2,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { origin,resource,issuer,clientId,selectRoute,validOAuthForm,authorizationMetadata,authorizationPath,tokenPath,revocationPath,introspectionPath,asMetadataPath } from '../src/runtime/connection-routing.ts';
-import { parseResourceConfig,parseDraftConnectionConfig,parseOwnerReviewConfig } from '../src/runtime/public-connection.ts';
+import { parseResourceConfig,parseDraftConnectionConfig,parseOwnerReviewConfig,parsePublicationConfig } from '../src/runtime/public-connection.ts';
 const callback='https://chatgpt.com/connector/oauth/smm-ci-fixture';
 const basic='Basic '+Buffer.from(clientId+':synthetic-secret').toString('base64');
 const params=()=>new URLSearchParams({resource,client_id:clientId,response_type:'code',redirect_uri:callback,scope:'social:read',state:'synthetic',code_challenge:'a'.repeat(43),code_challenge_method:'S256'});
@@ -70,4 +70,10 @@ test('owner review configuration refuses submission flag, shared database and pl
   const c={mode:'owner-review',publicationEnabled:false,mongoUri:'mongodb://smm_review_writer:'+'a'.repeat(64)+'@127.0.0.1:27018/smm_owner_approvals',verifier:{salt:'b'.repeat(64),digest:'c'.repeat(128)}};
   assert.equal(parseOwnerReviewConfig(c).mongoUri,c.mongoUri);
   for(const x of [{...c,publicationEnabled:true},{...c,mongoUri:c.mongoUri.replace('smm_owner_approvals','smm_owner_drafts')},{...c,verifier:'secret'},{...c,password:'secret'}])assert.throws(()=>parseOwnerReviewConfig(x));
+});
+
+test('publication mode requires explicit private gate and separate execution identity',()=>{
+  const cfg={mode:'linkedin-publication',publicationEnabled:true,mongoUri:'mongodb://smm_execution_writer:'+'a'.repeat(64)+'@127.0.0.1:27018/smm_owner_approvals',gate:{epoch:'b'.repeat(64),createdAfter:1000}};
+  assert.equal(parsePublicationConfig(cfg,1000).gate.createdAfter,1000);
+  for(const x of [{...cfg,publicationEnabled:false},{...cfg,mongoUri:cfg.mongoUri.replace('smm_execution_writer','smm_review_writer')},{...cfg,gate:{...cfg.gate,createdAfter:1001}},{...cfg,extra:true}])assert.throws(()=>parsePublicationConfig(x,1000));
 });

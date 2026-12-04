@@ -13,14 +13,17 @@ export const tokenPath=oidc+'token';
 export const revocationPath=oidc+'revoke';
 export const introspectionPath=oidc+'token/introspect';
 export function validCallback(s:string){return /^https:\/\/chatgpt\.com\/connector\/oauth\/[A-Za-z0-9_-]+$/.test(s);}
-export type ConnectionMode='status'|'drafts';
+export type ConnectionMode='status'|'drafts'|'publication';
 function allowedScope(scope:string|null,mode:ConnectionMode){
   if(scope==='social:read')return true;
-  return mode==='drafts'&&(scope==='social:read social:draft'||scope==='social:draft social:read');
+  if(mode==='status'||scope===null)return false;
+  const scopes=scope.split(' ');
+  if(new Set(scopes).size!==scopes.length||!scopes.includes('social:read')||!scopes.includes('social:draft'))return false;
+  return scopes.length===2||mode==='publication'&&scopes.length===3&&scopes.includes('social:apply');
 }
 export function authorizationMetadata(mode:ConnectionMode='status'){
   return {issuer,authorization_endpoint:origin+authorizationPath,token_endpoint:origin+tokenPath,
-    revocation_endpoint:origin+revocationPath,scopes_supported:mode==='drafts'?['social:read','social:draft']:['social:read'],
+    revocation_endpoint:origin+revocationPath,scopes_supported:mode==='publication'?['social:read','social:draft','social:apply']:mode==='drafts'?['social:read','social:draft']:['social:read'],
     response_types_supported:['code'],grant_types_supported:['authorization_code','refresh_token'],
     token_endpoint_auth_methods_supported:['client_secret_basic'],
     revocation_endpoint_auth_methods_supported:['client_secret_basic'],code_challenge_methods_supported:['S256']};
