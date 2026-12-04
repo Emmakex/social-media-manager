@@ -7,6 +7,8 @@ import { MongoPublicationStore } from '../src/storage/mongo-publication.ts';
 import type { Aggregate } from '../src/storage/mongo-publication.ts';
 import { assertDraftExpiry, expiringDraftStore, draftIndex, type ExpiringDraft } from '../src/storage/linkedin-draft-storage.ts';
 import { ApprovalLedger, mongoApprovalPort, type ApprovalRecord, type ApprovalBinding } from '../src/storage/linkedin-approval-ledger.ts';
+import { ImageReviewLedger,mongoImageReviewPort,IMAGE_REVIEW_COLLECTION,type ImageReviewRecord } from '../src/storage/image-review-ledger.ts';
+import { parseImagePlan,imagePlanHash } from '../src/core/linkedin-image-plan.ts';
 import { mongoCollectionPort } from '../src/storage/mongo-driver.ts';
 
 // Explicit opt-in; no supplied connection string or production access.
@@ -154,5 +156,25 @@ test('real Mongo approval ledger is exclusive across clients and retains receipt
     assert.equal(Object.hasOwn(receipt!,'text'),false);
     await assert.rejects(first.claim(b,1003));
     assert.equal(await first.read('workspace-b',b.draftId,b._id),null);
+  }finally{await f.close();}
+});
+
+test('image review evidence persists across actual Mongo clients without execution eligibility',async()=>{
+  const f=await fixture();
+  try{
+    const first=new ImageReviewLedger(mongoImageReviewPort(f.a.db(f.name).collection<ImageReviewRecord>(IMAGE_REVIEW_COLLECTION)));
+    const second=new ImageReviewLedger(mongoImageReviewPort(f.b.db(f.name).collection<ImageReviewRecord>(IMAGE_REVIEW_COLLECTION)));
+    const plan=parseImagePlan({schema:'linkedin-single-image-v1',workspaceId:'smm-owner-workspace',draftId:randomUUID(),planId:randomUUID(),
+      accountId:'linkedin-personal:'+'a'.repeat(64),revision:1,text:'Synthetic private text',visibility:'PUBLIC',expiresAt:2000,
+      image:{assetId:randomUUID(),sha256:'b'.repeat(64),byteLength:10,mime:'image/png',width:1,height:1,altText:'Synthetic private alt'}});
+    const hash=imagePlanHash(plan);
+    const results=await Promise.allSettled([first.record(plan,hash,1000),second.record(plan,hash,1000)]);
+    assert.equal(results.filter(x=>x.status==='fulfilled').length,1);
+    const receipt=await second.receipt(plan.workspaceId,plan.draftId,plan.planId);
+    assert.equal(receipt.executionEligible,false);assert.equal(receipt.hash,hash);
+    const raw=await f.a.db(f.name).collection<ImageReviewRecord>(IMAGE_REVIEW_COLLECTION).findOne({_id:plan.planId});
+    assert.ok(raw);assert.equal(Object.hasOwn(raw,'text'),false);assert.equal(Object.hasOwn(raw,'executionEpoch'),false);
+    assert.throws(()=>mongoImageReviewPort(f.a.db(f.name).collection<ImageReviewRecord>('approval_ledger')));
+    await assert.rejects(second.receipt('foreign',plan.draftId,plan.planId));
   }finally{await f.close();}
 });
