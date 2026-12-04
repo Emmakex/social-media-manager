@@ -74,7 +74,7 @@ export async function uploadClaimedImageCandidate(input:{plan:ImagePlan;approved
   try{
     const headers:Record<string,string>={authorization:auth,'content-type':plan.image.mime};
     if(registration.stillImage)headers['media-type-family']='STILLIMAGE';
-    const r=await send(registration.url,{method:'PUT',redirect:'error',cache:'no-store',signal:AbortSignal.timeout(15000),headers,body:bytes});
+    const r=await send(registration.url,{method:'PUT',redirect:'error',cache:'no-store',signal:AbortSignal.timeout(15000),headers,body:new Uint8Array(bytes)});
     await r.body?.cancel().catch(()=>{});
     if(r.redirected)return outcome('unknown','upload',registration.asset);
     if(r.status===201)return outcome('uploaded','upload',registration.asset);
