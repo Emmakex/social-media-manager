@@ -69,3 +69,22 @@ jobs:
           SMM_STAGING_E2E: '1'
           SMM_PRIVATE_COMPOSE: '1'
         run: bash scripts/issuer-lab.sh
+  media:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+          architecture: x64
+      - name: Install exact binary dependency
+        run: |
+          python -m pip --isolated install --index-url https://pypi.org/simple --require-hashes --only-binary=:all: --no-deps -r media/requirements-ci.txt
+      - name: Verify installed version and architecture
+        run: |
+          python -c "import PIL,platform,sys; assert PIL.__version__ == '13.0.0'; assert sys.version_info[:2] == (3,12); assert platform.machine() == 'x86_64'"
+      - name: Run real image normalization tests
+        run: python -m unittest discover -s media -p 'test_*.py' -v
