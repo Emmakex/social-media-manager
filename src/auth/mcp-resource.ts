@@ -20,6 +20,7 @@ type Dependencies = {
   now?:()=>number;
   draftOnly?:boolean;
   connectionOnly?:boolean;
+  fileProbe?:boolean;
   linkedInDraftOnly?:boolean;
   linkedInPublication?:boolean;
 };
@@ -42,12 +43,14 @@ export class McpResourcePolicy {
     const u=httpsUrl(cfg.resource);
     httpsUrl(cfg.issuer);
     if(u.pathname!=='/mcp')throw Error('expected /mcp resource');
+    if(deps.fileProbe&&(!deps.connectionOnly||!deps.draftOnly||deps.linkedInDraftOnly||deps.linkedInPublication))throw Error('invalid file probe policy');
     if(deps.linkedInDraftOnly&&(deps.connectionOnly||!deps.draftOnly))throw Error('invalid LinkedIn draft policy');
     if(deps.linkedInPublication&&(deps.linkedInDraftOnly||deps.connectionOnly||deps.draftOnly))throw Error('invalid LinkedIn execution policy');
     this.#cfg=Object.freeze({...cfg});
     this.#deps=deps;
     this.#metadataUrl=u.origin+'/.well-known/oauth-protected-resource/mcp';
   }
+  get fileProbe(){return this.#deps.fileProbe===true;}
   get linkedInDraftOnly(){return this.#deps.linkedInDraftOnly===true;}
   get linkedInPublication(){return this.#deps.linkedInPublication===true;}
   get metadataUrl(){return this.#metadataUrl;}
@@ -69,7 +72,7 @@ export class McpResourcePolicy {
     if(this.linkedInPublication&&tool!==undefined&&!['social_create_draft','social_preview_post','social_apply_publish','social_get_receipt'].includes(tool))return this.#deny(403);
     if(tool==='social_apply_publish'&&this.#deps.draftOnly)return this.#deny(403);
     if(this.#deps.connectionOnly){
-      if(tool!==undefined&&tool!=='social_get_status')return this.#deny(403);
+      if(tool!==undefined&&tool!=='social_get_status'&&!(this.fileProbe&&tool==='social_check_image_reference'))return this.#deny(403);
     }else if(tool!==undefined&&!Object.hasOwn(toolScopes,tool))return this.#deny(403);
     const required:Scope|undefined=this.#deps.connectionOnly?'social:read':tool===undefined?undefined:toolScopes[tool as keyof typeof toolScopes];
     if(typeof header!=='string'||header.length>8192||!/^Bearer [A-Za-z0-9._~+\/-]+=*$/i.test(header))return this.#deny(401);
