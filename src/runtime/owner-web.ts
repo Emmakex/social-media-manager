@@ -35,8 +35,8 @@ function loginPage(d:string,p:string){
 }
 export class OwnerWeb{
   #sessions:OwnerSessions;
-  #service:Pick<LinkedInApprovalService,'review'|'approve'>;
-  constructor(sessions:OwnerSessions,service:Pick<LinkedInApprovalService,'review'|'approve'>){this.#sessions=sessions;this.#service=service;}
+  #service:Pick<LinkedInApprovalService,'review'|'approve'> & {executionEnabled?:boolean};
+  constructor(sessions:OwnerSessions,service:Pick<LinkedInApprovalService,'review'|'approve'> & {executionEnabled?:boolean}){this.#sessions=sessions;this.#service=service;}
   async handle(r:Request):Promise<Reply>{
     if(r.url.length>2048||!r.url.startsWith('/owner/')||/[\\#\r\n]/.test(r.url))return denied();
     let u:URL;try{u=new URL(r.url,origin);}catch{return denied();}
@@ -64,7 +64,7 @@ export class OwnerWeb{
         if(!id(d)||!id(p)||!hash(h)||!hash(csrf)||f.get('confirm')!=='yes'||!this.#sessions.consume(t,csrf,{draftId:d,planId:p,hash:h}))return denied();
         await this.#service.approve(context,d,p,h);
         this.#sessions.logout(t);
-        return reply(200,page('Publicación aprobada','<p>La aprobación está registrada. Vuelve a ChatGPT para solicitar la publicación antes de la caducidad. Esta página no ha publicado nada.</p>'),{'set-cookie':cookieName+'=; Path=/; Secure; HttpOnly; SameSite=Strict; Max-Age=0'});
+        return reply(200,page('Publicación aprobada','<p>La aprobación está registrada. Esta página no ha publicado nada.</p>'+(this.#service.executionEnabled?'<p>Vuelve a ChatGPT para solicitar la publicación antes de la caducidad.</p>':'<p>La publicación está desactivada en este modo de revisión. Esta aprobación no puede ejecutar un envío real.</p>')+''),{'set-cookie':cookieName+'=; Path=/; Secure; HttpOnly; SameSite=Strict; Max-Age=0'});
       }
       return denied();
     }catch{return unavailable();}
