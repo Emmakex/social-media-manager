@@ -36,13 +36,19 @@ function loginPage(d:string,p:string){
 export class OwnerImageWeb{
   #sessions:OwnerSessions;
   #service:Pick<OwnerImageApprovalService,'review'|'approve'>;
-  constructor(sessions:OwnerSessions,service:Pick<OwnerImageApprovalService,'review'|'approve'>){
+  #origin:string;
+  constructor(sessions:OwnerSessions,service:Pick<OwnerImageApprovalService,'review'|'approve'>,labOrigin?:string){
+    // The only alternative is an explicitly selected HTTPS loopback fixture.
+    // Never derive this from Host, Origin or forwarded request headers.
+    if(labOrigin!==undefined&&(!/^https:\/\/127\.0\.0\.1:[1-9][0-9]{0,4}$/.test(labOrigin)||
+      new URL(labOrigin).origin!==labOrigin))throw Error('invalid lab origin');
+    this.#origin=labOrigin??origin;
     this.#sessions=sessions;this.#service=service;
   }
   async handle(r:Request):Promise<Reply>{
     if(r.url.length>2048||!r.url.startsWith('/owner/image/')||/[\\#\r\n]/.test(r.url))return denied();
-    let u:URL;try{u=new URL(r.url,origin);}catch{return denied();}
-    if(u.origin!==origin||u.pathname!==r.url.split('?')[0])return denied();
+    let u:URL;try{u=new URL(r.url,this.#origin);}catch{return denied();}
+    if(u.origin!==this.#origin||u.pathname!==r.url.split('?')[0])return denied();
     const t=sessionToken(r.cookie);
     try{
       if(r.method==='GET'&&u.pathname==='/owner/image/review'&&!r.body){
@@ -56,7 +62,7 @@ export class OwnerImageWeb{
         if(!this.#sessions.authenticated(t))return denied();
         return result;
       }
-      if(r.method!=='POST'||u.search||r.origin!==origin||
+      if(r.method!=='POST'||u.search||r.origin!==this.#origin||
         !/^application\/x-www-form-urlencoded(?:;\s*charset=utf-8)?$/i.test(r.contentType??'')||
         typeof r.body!=='string'||Buffer.byteLength(r.body)>4096)return denied();
       const f=new URLSearchParams(r.body);
