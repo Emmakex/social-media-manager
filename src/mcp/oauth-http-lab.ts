@@ -81,7 +81,7 @@ export async function startOAuthHttpLab(service:PublicationService,policy:McpRes
       }
       const result=await policy.authorize(req.headers.authorization,options.mediaIngestion&&tool===MEDIA_TOOL?undefined:tool);
       if(!result.ok){deny(result);return;}
-      const mcp=options.linkedInDrafts?buildLinkedInDraftServer(options.linkedInDrafts,result.context,options.linkedInExecution):connectionOnly?buildConnectionStatusServer(Boolean(options.mediaIngestion)):buildMockMcpServer(service,result.context,!draftOnly);
+      const mcp=result.compatibilityOnly?buildConnectionStatusServer():options.linkedInDrafts?buildLinkedInDraftServer(options.linkedInDrafts,result.context,options.linkedInExecution):connectionOnly?buildConnectionStatusServer(Boolean(options.mediaIngestion)):buildMockMcpServer(service,result.context,!draftOnly);
       if(options.mediaIngestion)registerMediaIngestionTool(mcp,bindMediaRequest(policy,req.headers.authorization,options.mediaIngestion),async()=>{
         const fresh=await policy.authorize(req.headers.authorization,MEDIA_TOOL);
         if(fresh.ok)return null;

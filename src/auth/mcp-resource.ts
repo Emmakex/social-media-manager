@@ -24,11 +24,12 @@ type Dependencies = {
   fileProbe?:boolean;
   byteProbe?:boolean;
   mediaOnly?:boolean;
+  retainedMediaCompatibility?:boolean;
   linkedInDraftOnly?:boolean;
   linkedInPublication?:boolean;
 };
 type Failure = {ok:false;status:401|403;challenge:string};
-type Success = {ok:true;context:Context;scopes:readonly string[]};
+type Success = {ok:true;context:Context;scopes:readonly string[];compatibilityOnly?:true};
 function httpsUrl(value:string) {
   const u=new URL(value);
   if(u.protocol!=='https:'||u.username||u.password||u.search||u.hash||u.href!==value)throw Error('invalid canonical HTTPS URL');
@@ -46,6 +47,7 @@ export class McpResourcePolicy {
     const u=httpsUrl(cfg.resource);
     httpsUrl(cfg.issuer);
     if(u.pathname!=='/mcp')throw Error('expected /mcp resource');
+    if(deps.retainedMediaCompatibility&&(deps.mediaOnly||deps.fileProbe||deps.byteProbe))throw Error('invalid compatibility mode');
     if(deps.mediaOnly&&(!deps.connectionOnly||!deps.draftOnly||deps.fileProbe||deps.byteProbe||deps.linkedInDraftOnly||deps.linkedInPublication))throw Error('invalid media mode');
     if(deps.byteProbe&&!deps.fileProbe)throw Error('byte probe requires file probe');
     if(deps.fileProbe&&(!deps.connectionOnly||!deps.draftOnly||deps.linkedInDraftOnly||deps.linkedInPublication))throw Error('invalid file probe policy');
@@ -65,7 +67,7 @@ export class McpResourcePolicy {
     return {
       resource:this.#cfg.resource,
       authorization_servers:[this.#cfg.issuer],
-      scopes_supported:this.mediaOnly?[...MEDIA_SCOPES]:this.fileProbe?['social:read','social:draft','social:apply']:this.#deps.connectionOnly?['social:read']:[...new Set(Object.values(toolScopes))].filter(s=>!this.#deps.draftOnly||s!=='social:apply'),
+      scopes_supported:this.mediaOnly?[...MEDIA_SCOPES]:[...(this.fileProbe?['social:read','social:draft','social:apply']:this.#deps.connectionOnly?['social:read']:[...new Set(Object.values(toolScopes))].filter(s=>!this.#deps.draftOnly||s!=='social:apply')),...(this.#deps.retainedMediaCompatibility?[MEDIA_SCOPE]:[])],
       bearer_methods_supported:['header']
     };
   }
@@ -75,13 +77,13 @@ export class McpResourcePolicy {
   }
   async authorize(header:string|undefined,tool?:string):Promise<Success|Failure>{
     // Initialization/discovery calls have no tool scope but still require a valid identity.
-    if(this.linkedInDraftOnly&&tool!==undefined&&!['social_create_draft','social_preview_post'].includes(tool))return this.#deny(403);
-    if(this.linkedInPublication&&tool!==undefined&&!['social_create_draft','social_preview_post','social_apply_publish','social_get_receipt'].includes(tool))return this.#deny(403);
+    if(this.linkedInDraftOnly&&tool!==undefined&&!['social_create_draft','social_preview_post'].includes(tool)&&!(this.#deps.retainedMediaCompatibility&&tool==='social_get_status'))return this.#deny(403);
+    if(this.linkedInPublication&&tool!==undefined&&!['social_create_draft','social_preview_post','social_apply_publish','social_get_receipt'].includes(tool)&&!(this.#deps.retainedMediaCompatibility&&tool==='social_get_status'))return this.#deny(403);
     if(tool==='social_apply_publish'&&this.#deps.draftOnly)return this.#deny(403);
     if(this.#deps.connectionOnly){
       if(this.mediaOnly){if(!allowedMediaTool(tool))return this.#deny(403);}
       else if(tool!==undefined&&tool!=='social_get_status'&&!(this.fileProbe&&tool==='social_check_image_reference')&&!(this.byteProbe&&tool==='social_check_image_bytes'))return this.#deny(403);
-    }else if(tool!==undefined&&!Object.hasOwn(toolScopes,tool))return this.#deny(403);
+    }else if(tool!==undefined&&!Object.hasOwn(toolScopes,tool)&&!(this.#deps.retainedMediaCompatibility&&tool==='social_get_status'))return this.#deny(403);
     const required:Scope|undefined=this.mediaOnly&&tool===MEDIA_TOOL?MEDIA_SCOPE:this.#deps.connectionOnly?'social:read':tool===undefined?undefined:toolScopes[tool as keyof typeof toolScopes];
     if(typeof header!=='string'||header.length>8192||!/^Bearer [A-Za-z0-9._~+\/-]+=*$/i.test(header))return this.#deny(401);
     let claims:unknown;
@@ -97,9 +99,14 @@ export class McpResourcePolicy {
     if(!Array.isArray(audience)||audience.length!==1||audience[0]!==this.#cfg.resource)return this.#deny(401);
     const scopes=claims.scope.split(' ').filter(Boolean);
     if(!scopes.every(s=>scopeSyntax.test(s)))return this.#deny(401);
+    const rawScopes=claims.scope.split(' ');
+    const compatibilityOnly=this.#deps.retainedMediaCompatibility===true&&rawScopes.length===2&&validMediaScopes(rawScopes);
+    if(this.#deps.retainedMediaCompatibility&&scopes.includes(MEDIA_SCOPE)&&!compatibilityOnly)return this.#deny(403,'social:read');
+    if(compatibilityOnly&&tool!==undefined&&tool!=='social_get_status')return this.#deny(403);
+    if(!compatibilityOnly&&this.#deps.retainedMediaCompatibility&&!this.#deps.connectionOnly&&tool==='social_get_status')return this.#deny(403);
     if(this.mediaOnly&&!validMediaScopes(scopes))return this.#deny(403,'social:read');
-    if(this.linkedInDraftOnly&&(!scopes.includes('social:read')||scopes.some(s=>!['social:read','social:draft'].includes(s))))return this.#deny(403,'social:read');
-    if(this.linkedInPublication||this.fileProbe){
+    if(!compatibilityOnly&&this.linkedInDraftOnly&&(!scopes.includes('social:read')||scopes.some(s=>!['social:read','social:draft'].includes(s))))return this.#deny(403,'social:read');
+    if(!compatibilityOnly&&(this.linkedInPublication||this.fileProbe)){
       const allowed=['social:read','social:draft','social:apply'];
       if(!scopes.includes('social:read')||scopes.some(s=>!allowed.includes(s))||new Set(scopes).size!==scopes.length||
         (scopes.includes('social:apply')&&!scopes.includes('social:draft')))return this.#deny(403,'social:read');
@@ -108,6 +115,6 @@ export class McpResourcePolicy {
     let binding:Binding|null;
     try{binding=await this.#deps.resolveBinding(this.#cfg.issuer,claims.sub);}catch{return this.#deny(401);}
     if(!binding||!binding.enabled||!binding.actorId||!binding.workspaceId)return this.#deny(401);
-    return {ok:true,context:Object.freeze({actorId:binding.actorId,workspaceId:binding.workspaceId,channel:'mcp'}),scopes:Object.freeze([...new Set(scopes)])};
+    return {ok:true,context:Object.freeze({actorId:binding.actorId,workspaceId:binding.workspaceId,channel:'mcp'}),scopes:Object.freeze([...new Set(scopes)]),...(compatibilityOnly?{compatibilityOnly:true as const}:{})};
   }
 }

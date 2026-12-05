@@ -102,6 +102,8 @@ export async function startPublicConnection(dir:string,caPath:string,port=18081,
   if(fileProbe&&(mode!=='status'||ownerReview))throw Error('file probe requires status-only mode');
   const publishing=mode==='publication';
   const mediaOnly=mode==='media';
+  // Retain already-issued media grants during a non-media rollback, status only.
+  const compatibility=!mediaOnly&&!fileProbe;
   const connectionOnly=mode==='status'||mediaOnly;
   if(ownerReview&&connectionOnly)throw Error('owner review requires draft mode');
   if(publishing&&!ownerReview)throw Error('publication requires owner review');
@@ -126,7 +128,7 @@ export async function startPublicConnection(dir:string,caPath:string,port=18081,
     });
   });
   const policy=new McpResourcePolicy({resource,issuer},{introspect,
-    resolveBinding:async(i,s)=>i===issuer&&s===cfg.subject?{actorId:cfg.actorId,workspaceId:cfg.workspaceId,enabled:true}:null,connectionOnly,draftOnly:!publishing,fileProbe,byteProbe:fileProbe,mediaOnly,linkedInDraftOnly:mode==='drafts',linkedInPublication:publishing});
+    resolveBinding:async(i,s)=>i===issuer&&s===cfg.subject?{actorId:cfg.actorId,workspaceId:cfg.workspaceId,enabled:true}:null,connectionOnly,draftOnly:!publishing,fileProbe,byteProbe:fileProbe,mediaOnly,retainedMediaCompatibility:compatibility,linkedInDraftOnly:mode==='drafts',linkedInPublication:publishing});
   const forbidden=new Proxy({} as PublicationService,{get(){throw Error('publication service inaccessible');}});
   // Status and draft modes never load provider credentials.
   const draftConfig=!connectionOnly?await readDraftConnectionConfig(dir):undefined;
@@ -179,17 +181,21 @@ export async function startPublicConnection(dir:string,caPath:string,port=18081,
     void (async()=>{
       if(req.socket.remoteAddress!=='127.0.0.1'||req.headers.host!==publicHost){reply(res,403,'forbidden');return;}
       if(web&&isOwnerRoute(req.method??'',req.url??'')){await dispatchOwner(req,res,web);return;}
-      const route=selectRoute(req.method??'',req.url??'',callback,mode,fileProbe);
-      if(!route){reply(res,404,'not_found');return;}
+      const route=selectRoute(req.method??'',req.url??'',callback,mode,fileProbe,compatibility);
+      if(!route){
+        // Fixed diagnostic label only; never log URL, state, callback or token.
+        if(req.method==='GET'&&req.url?.split('?')[0]==='/realms/smm/protocol/openid-connect/auth'){reply(res,400,'invalid_oauth_request_or_scope');return;}
+        reply(res,404,'not_found');return;
+      }
       if(route.target==='metadata'){
-        res.writeHead(200,{'content-type':'application/json','cache-control':'no-store'});res.end(JSON.stringify(authorizationMetadata(mode,fileProbe)));return;
+        res.writeHead(200,{'content-type':'application/json','cache-control':'no-store'});res.end(JSON.stringify(authorizationMetadata(mode,fileProbe,compatibility)));return;
       }
       if(Number(req.headers['content-length']??0)>maxBody){reply(res,413,'body_limit');return;}
       const data=await body(req);
       if(req.method!=='POST'&&data.length){reply(res,400,'invalid_request');return;}
       if(route.kind){
         if(!/^application\/x-www-form-urlencoded(?:\s*;|$)/i.test(req.headers['content-type']??'')){reply(res,415,'invalid_request');return;}
-        if(route.kind!=='login'&&!validOAuthForm(route.kind,data.toString('utf8'),callback,req.headers.authorization,mode,fileProbe)){
+        if(route.kind!=='login'&&!validOAuthForm(route.kind,data.toString('utf8'),callback,req.headers.authorization,mode,fileProbe,compatibility)){
           reply(res,400,'invalid_request');return;
         }
       }
