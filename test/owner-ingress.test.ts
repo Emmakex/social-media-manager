@@ -13,6 +13,7 @@ test('exact owner routes and browser cookie never forwarded to issuer',()=>{
   for(const [m,u] of [['GET','/owner/approve'],['POST','/owner/login?x=1'],['GET','/owner/review'],['POST','/owner/apply']])assert.equal(isOwnerRoute(m,u),false);
   assert.equal(stripOwnerCookie('KC_RESTART=x; __Host-smm-owner=secret; AUTH_SESSION_ID=y'),'KC_RESTART=x; AUTH_SESSION_ID=y');
   assert.equal(stripOwnerCookie('__Host-smm-owner=secret'),undefined);
+  assert.equal(stripOwnerCookie('KC_RESTART=x; __Host-smm-image-owner=synthetic; __Host-smm-owner=synthetic'),'KC_RESTART=x');
 });
 test('owner HTTP dispatch rejects bearer, duplicate origin and oversized input before handler',async()=>{
   let calls=0;
