@@ -41,6 +41,15 @@ jobs:
       - run: npm test
       - name: Media OAuth SDK and public gateway integration
         run: node --experimental-strip-types --test test/media-oauth-sdk.integration.ts test/media-public-mode.integration.ts
+      - name: Real HTTPS browser image owner review (isolated)
+        env:
+          SMM_BROWSER_INTEGRATION: '1'
+        run: |
+          SMM_BROWSER_BIN=$(command -v google-chrome || command -v chromium || command -v chromium-browser)
+          export SMM_BROWSER_BIN
+          "$SMM_BROWSER_BIN" --version
+          node --check test/owner-image-browser.integration.mjs
+          node --experimental-strip-types --test test/owner-image-browser.integration.mjs
       - name: Real isolated MongoDB integration
         env:
           SMM_MONGO_INTEGRATION: '1'
