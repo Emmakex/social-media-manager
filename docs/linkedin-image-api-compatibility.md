@@ -60,3 +60,23 @@ The operator provided screenshots of the application's Products and Auth tabs. R
 The screenshots establish the two added products and available app-level scopes, not the actual endpoint entitlement list or live token claims. The Share on LinkedIn self-service documentation describes the personal image share workflow with w_member_social, so Assets/UGC remains the first documented compatibility candidate; no final API selection. Versioned Images GET remains restricted for the current intended scope set, and the legacy accessibility ALT/synchronous upload compatibility remains unresolved. Next collect the existing Share on LinkedIn product's Endpoints view in the portal (only endpoint names/methods, no credentials) and reconcile it with official documentation. If the required readiness and ALT contract remains unclear, seek Developer Support clarification before any asset-creation test. No new grants, callback changes or publication.
 
 CI 47561875919 on 242096b40d19422989040723ca93560f7bccbe6d passed all active jobs, including the three sanitized inventory tests. No real token introspection or LinkedIn provider request was performed by this CI. The optional local diagnostic remains available after immutable checkout review, but is not a substitute for portal endpoint evidence.
+
+
+## Share on LinkedIn endpoint catalog — operator evidence, 2026-12-05
+
+The operator supplied both pages of the existing Share on LinkedIn product's Endpoints view. Both display Product version 202401. This is a catalog observation, not a live API request or a supported request-header version guarantee.
+
+All displayed operations use w_member_social and Member (3-legged) authorization. The relevant single-image entries are:
+
+- /rest/images: ACTION initializeUpload and BATCH_GET.
+- /rest/images/{imageId}: GET and PARTIAL_UPDATE.
+- /rest/posts: CREATE.
+- /rest/posts/{postUrn}: DELETE and PARTIAL_UPDATE.
+
+The catalog additionally lists document registration, batch read, associatedAccount finder and document GET; video initializeUpload, batch read, finalizeUpload, GET and partial update; and reaction partial update, entity finder and delete. These are observations only, not scope expansion or authorization to implement or invoke these operations. No post GET is displayed in the supplied catalog. No screenshots, application identifiers, token values or secrets are committed.
+
+This evidence changes the preferred investigation path: modern REST Images + Posts now has specific product-catalog evidence, so prioritize that family over legacy Assets/UGC for the existing offline candidate. This supersedes the earlier preference for the legacy candidate, but is not a production selection. The catalog explicitly lists image GET with w_member_social for its selected product version, whereas official Images API documentation for 202610 and 202611 states that w_member_social alone does not permit versioned GET. Preserve both facts; do not conclude that actual current image readback is authorized. The configured enrollment scope set remains unchanged, and the readiness gate stays mandatory.
+
+Official versioning documentation (https://learn.microsoft.com/en-us/linkedin/marketing/versioning?view=li-lms-2026-09) describes 202401 as a deprecated API request-header example. The migration table (https://learn.microsoft.com/en-us/linkedin/marketing/integrations/migrations?view=li-lms-2026-04) lists 202610 as active with sunset October 15, 2027. Do not equate the portal product-version selector with the request header or change the pinned 202610 offline contract based on this screenshot. Next inspect the product-version dropdown and, if available, the 202610 (or newer active) catalog entries for /rest/images, /rest/images/{imageId} and /rest/posts. If only 202401 is available, record that limitation and obtain developer support clarification on current versioned GET for personal images and ALT handling. Official Images API references: https://learn.microsoft.com/en-us/linkedin/marketing/community-management/shares/images-api?view=li-lms-2026-10 and https://learn.microsoft.com/en-us/linkedin/marketing/community-management/shares/images-api?view=li-lms-2026-11.
+
+Documentation-only CI 47562344058 on aacf5d39ce63f30f1b959e8ee38afb56c0f63393 passed all active jobs. This change only records new operator evidence and the remaining discrepancy. No provider request, asset creation, scope change, production deployment or publication.
