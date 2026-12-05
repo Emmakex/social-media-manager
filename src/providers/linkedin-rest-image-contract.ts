@@ -1,0 +1,116 @@
+// Copyright (c) 2026 Eduardo Yauri. All rights reserved.
+// Pure offline contract candidate for versioned Images + Posts API.
+// No fetch, credentials, execution permit, provider registration or runtime wiring.
+import { createHash } from 'node:crypto';
+import { assertApprovedImagePlan,type ImagePlan } from '../core/linkedin-image-plan.ts';
+
+export const REST_IMAGE_CONTRACT_VERSION='202610';
+export const REST_IMAGE_INITIALIZE_URL='https://api.linkedin.com/rest/images?action=initializeUpload';
+export const REST_IMAGE_POST_URL='https://api.linkedin.com/rest/posts';
+const imageId=/^urn:li:image:([A-Za-z0-9_-]{1,128})$/;
+const subjectPattern=/^[A-Za-z0-9_-]{1,128}$/;
+const hex=/^[a-f0-9]{64}$/;
+const clock=(n:number)=>{if(!Number.isSafeInteger(n)||n<=0)throw Error('invalid clock');return n;};
+function object(v:unknown){
+  if(!v||typeof v!=='object'||Array.isArray(v)||Object.getPrototypeOf(v)!==Object.prototype)throw Error('invalid provider object');
+  return v as Record<string,unknown>;
+}
+function imageUrn(v:unknown){
+  if(typeof v!=='string'||!imageId.test(v))throw Error('invalid Images API URN');
+  return v;
+}
+function person(subject:string){
+  if(typeof subject!=='string'||!subjectPattern.test(subject))throw Error('invalid personal subject');
+  return 'urn:li:person:'+subject;
+}
+const headers=Object.freeze({'content-type':'application/json','linkedin-version':REST_IMAGE_CONTRACT_VERSION,'x-restli-protocol-version':'2.0.0'});
+
+type Identity=Readonly<{subject:string;clientId:string}>;
+function checkedAuthor(plan:ImagePlan,identity:Identity){
+  const author=person(identity.subject);
+  if(typeof identity.clientId!=='string'||!identity.clientId||identity.clientId.length>256||/[\x00-\x20\x7f]/.test(identity.clientId))
+    throw Error('invalid client binding');
+  const account='linkedin-personal:'+createHash('sha256').update(JSON.stringify([identity.clientId,identity.subject])).digest('hex');
+  if(plan.accountId!==account)throw Error('account mismatch');
+  return author;
+}
+export function prepareRestImageInitializeCandidate(input:{plan:ImagePlan;approvedHash:string;bytes:Uint8Array;identity:Identity},now:number){
+  const p=assertApprovedImagePlan(input.plan,input.approvedHash,input.bytes,clock(now));
+  const owner=checkedAuthor(p,input.identity);
+  return Object.freeze({url:REST_IMAGE_INITIALIZE_URL,method:'POST' as const,headers,
+    body:JSON.stringify({initializeUploadRequest:{owner}}),
+    contractOnly:true as const,publicationEnabled:false as const});
+}
+// Parse the documented asynchronous initializeUpload response. Restrict to the
+// reviewed URL shape; never infer or convert an asset ID from the legacy API.
+// A parsed destination is not permission to transmit any bytes.
+export function parseRestImageInitialization(raw:unknown,now:number){
+  clock(now);
+  const v=object(object(raw).value);
+  const image=imageUrn(v.image),id=imageId.exec(image)![1];
+  if(typeof v.uploadUrl!=='string'||v.uploadUrl.length>4096||/[\x00-\x20\x7f\\#]/.test(v.uploadUrl)||
+    typeof v.uploadUrlExpiresAt!=='number'||!Number.isSafeInteger(v.uploadUrlExpiresAt)||v.uploadUrlExpiresAt<=now)
+    throw Error('invalid image upload capability');
+  const url=new URL(v.uploadUrl);
+  if(url.origin!=='https://www.linkedin.com'||url.username||url.password||url.href!==v.uploadUrl||
+    url.pathname!=='/dms-uploads/'+id+'/uploaded-image/0'||!url.search||
+    url.searchParams.getAll('sync').length!==1||url.searchParams.get('sync')!=='0')
+    throw Error('unexpected Images API destination');
+  return Object.freeze({image,uploadUrl:v.uploadUrl,uploadUrlExpiresAt:v.uploadUrlExpiresAt});
+}
+type Availability='available'|'pending'|'failed'|'unknown';
+export function classifyRestImageAvailability(input:{image:string;owner:string;status:number;redirected:boolean;body:unknown}):Availability{
+  try{
+    imageUrn(input.image);
+    if(!/^urn:li:person:[A-Za-z0-9_-]{1,128}$/.test(input.owner)||input.redirected!==false||input.status!==200)return 'unknown';
+    const v=object(input.body);
+    if(v.id!==input.image||v.owner!==input.owner)return 'unknown';
+    if(v.status==='AVAILABLE')return 'available';
+    if(v.status==='PROCESSING'||v.status==='WAITING_UPLOAD')return 'pending';
+    if(v.status==='PROCESSING_FAILED')return 'failed';
+    return 'unknown';
+  }catch{return 'unknown';}
+}
+// In a future runtime the binding MUST come from a trusted durable claim,
+// and readiness from authenticated provider readback. The offline test supplies
+// synthetic observations; this function does not authenticate their provenance.
+type UploadBinding=Readonly<{
+  schema:'rest-image-upload-contract-v1';version:typeof REST_IMAGE_CONTRACT_VERSION;
+  planId:string;hash:string;imageSha256:string;accountId:string;image:string;uploadedAt:number;
+}>;
+type Readiness=Readonly<{status:number;redirected:boolean;body:unknown;observedAt:number}>;
+export function prepareRestImagePostCandidate(input:{
+  plan:ImagePlan;approvedHash:string;bytes:Uint8Array;identity:Identity;
+  binding:UploadBinding;readiness:Readiness
+},now:number){
+  const p=assertApprovedImagePlan(input.plan,input.approvedHash,input.bytes,clock(now));
+  const author=checkedAuthor(p,input.identity),b=input.binding,r=input.readiness;
+  if(!b||b.schema!=='rest-image-upload-contract-v1'||b.version!==REST_IMAGE_CONTRACT_VERSION||
+    b.planId!==p.planId||b.hash!==input.approvedHash||!hex.test(b.hash)||
+    b.imageSha256!==p.image.sha256||b.accountId!==p.accountId||
+    !Number.isSafeInteger(b.uploadedAt)||b.uploadedAt<=0||b.uploadedAt>now)
+    throw Error('upload binding mismatch');
+  const image=imageUrn(b.image);
+  // Conservative candidate policy: require a fresh exact-image, exact-owner
+  // availability observation after upload. No write-only success shortcut.
+  if(!r||!Number.isSafeInteger(r.observedAt)||r.observedAt<b.uploadedAt||
+    r.observedAt>now||now-r.observedAt>30000||
+    classifyRestImageAvailability({image,owner:author,status:r.status,redirected:r.redirected,body:r.body})!=='available')
+    throw Error('image availability not established');
+  const payload={author,commentary:p.text,visibility:'PUBLIC',
+    distribution:{feedDistribution:'MAIN_FEED',targetEntities:[],thirdPartyDistributionChannels:[]},
+    content:{media:{id:image,altText:p.image.altText}},
+    lifecycleState:'PUBLISHED',isReshareDisabledByAuthor:false};
+  return Object.freeze({url:REST_IMAGE_POST_URL,method:'POST' as const,headers,body:JSON.stringify(payload),
+    contractOnly:true as const,publicationEnabled:false as const});
+}
+export type PostObservation=Readonly<{state:'accepted'|'failed'|'unknown';providerId?:string;verified:false;reconciliationRequired:boolean}>;
+// Only classify fixture response metadata. Acceptance is not visual/readback
+// verification and never constitutes an execution or retry authorization.
+export function classifyRestImagePostObservation(status:number,redirected:boolean,restliId:unknown):PostObservation{
+  if(redirected===false&&status===201&&typeof restliId==='string'&&/^urn:li:(?:share|ugcPost):[0-9]{1,30}$/.test(restliId))
+    return Object.freeze({state:'accepted',providerId:restliId,verified:false,reconciliationRequired:false});
+  if(redirected===false&&[400,401,403,404,413,415,422].includes(status)&&(restliId===null||restliId===undefined))
+    return Object.freeze({state:'failed',verified:false,reconciliationRequired:false});
+  return Object.freeze({state:'unknown',verified:false,reconciliationRequired:true});
+}
