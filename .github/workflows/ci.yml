@@ -37,6 +37,8 @@ jobs:
       - name: Validate offline realm configuration generator
         run: python3 -m unittest discover -s test -p 'test_public_realm.py'
       - run: npm test
+      - name: Media OAuth SDK and public gateway integration
+        run: node --experimental-strip-types --test test/media-oauth-sdk.integration.ts test/media-public-mode.integration.ts
       - name: Real isolated MongoDB integration
         env:
           SMM_MONGO_INTEGRATION: '1'

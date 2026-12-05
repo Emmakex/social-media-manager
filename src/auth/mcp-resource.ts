@@ -2,6 +2,7 @@
 // Resource-server authorization policy. No authorization server or network listener here.
 import type { Context } from '../service/publication-service.ts';
 import { toolSpecs } from '../mcp/publication-tools.ts';
+import { MEDIA_SCOPE,MEDIA_TOOL,MEDIA_SCOPES,validMediaScopes,allowedMediaTool } from './media-scope.ts';
 
 export const toolScopes = {
   social_create_draft:'social:draft',
@@ -10,7 +11,7 @@ export const toolScopes = {
   social_apply_publish:'social:apply',
   social_get_receipt:'social:read'
 } as const satisfies Record<keyof typeof toolSpecs,string>;
-export type Scope = typeof toolScopes[keyof typeof toolScopes];
+export type Scope = typeof toolScopes[keyof typeof toolScopes] | typeof MEDIA_SCOPE;
 export type ResourceConfig = Readonly<{resource:string;issuer:string}>;
 export type Binding = Readonly<{actorId:string;workspaceId:string;enabled:boolean}>;
 type Dependencies = {
@@ -22,6 +23,7 @@ type Dependencies = {
   connectionOnly?:boolean;
   fileProbe?:boolean;
   byteProbe?:boolean;
+  mediaOnly?:boolean;
   linkedInDraftOnly?:boolean;
   linkedInPublication?:boolean;
 };
@@ -44,6 +46,7 @@ export class McpResourcePolicy {
     const u=httpsUrl(cfg.resource);
     httpsUrl(cfg.issuer);
     if(u.pathname!=='/mcp')throw Error('expected /mcp resource');
+    if(deps.mediaOnly&&(!deps.connectionOnly||!deps.draftOnly||deps.fileProbe||deps.byteProbe||deps.linkedInDraftOnly||deps.linkedInPublication))throw Error('invalid media mode');
     if(deps.byteProbe&&!deps.fileProbe)throw Error('byte probe requires file probe');
     if(deps.fileProbe&&(!deps.connectionOnly||!deps.draftOnly||deps.linkedInDraftOnly||deps.linkedInPublication))throw Error('invalid file probe policy');
     if(deps.linkedInDraftOnly&&(deps.connectionOnly||!deps.draftOnly))throw Error('invalid LinkedIn draft policy');
@@ -52,6 +55,7 @@ export class McpResourcePolicy {
     this.#deps=deps;
     this.#metadataUrl=u.origin+'/.well-known/oauth-protected-resource/mcp';
   }
+  get mediaOnly(){return this.#deps.mediaOnly===true;}
   get byteProbe(){return this.#deps.byteProbe===true;}
   get fileProbe(){return this.#deps.fileProbe===true;}
   get linkedInDraftOnly(){return this.#deps.linkedInDraftOnly===true;}
@@ -61,7 +65,7 @@ export class McpResourcePolicy {
     return {
       resource:this.#cfg.resource,
       authorization_servers:[this.#cfg.issuer],
-      scopes_supported:this.fileProbe?['social:read','social:draft','social:apply']:this.#deps.connectionOnly?['social:read']:[...new Set(Object.values(toolScopes))].filter(s=>!this.#deps.draftOnly||s!=='social:apply'),
+      scopes_supported:this.mediaOnly?[...MEDIA_SCOPES]:this.fileProbe?['social:read','social:draft','social:apply']:this.#deps.connectionOnly?['social:read']:[...new Set(Object.values(toolScopes))].filter(s=>!this.#deps.draftOnly||s!=='social:apply'),
       bearer_methods_supported:['header']
     };
   }
@@ -75,9 +79,10 @@ export class McpResourcePolicy {
     if(this.linkedInPublication&&tool!==undefined&&!['social_create_draft','social_preview_post','social_apply_publish','social_get_receipt'].includes(tool))return this.#deny(403);
     if(tool==='social_apply_publish'&&this.#deps.draftOnly)return this.#deny(403);
     if(this.#deps.connectionOnly){
-      if(tool!==undefined&&tool!=='social_get_status'&&!(this.fileProbe&&tool==='social_check_image_reference')&&!(this.byteProbe&&tool==='social_check_image_bytes'))return this.#deny(403);
+      if(this.mediaOnly){if(!allowedMediaTool(tool))return this.#deny(403);}
+      else if(tool!==undefined&&tool!=='social_get_status'&&!(this.fileProbe&&tool==='social_check_image_reference')&&!(this.byteProbe&&tool==='social_check_image_bytes'))return this.#deny(403);
     }else if(tool!==undefined&&!Object.hasOwn(toolScopes,tool))return this.#deny(403);
-    const required:Scope|undefined=this.#deps.connectionOnly?'social:read':tool===undefined?undefined:toolScopes[tool as keyof typeof toolScopes];
+    const required:Scope|undefined=this.mediaOnly&&tool===MEDIA_TOOL?MEDIA_SCOPE:this.#deps.connectionOnly?'social:read':tool===undefined?undefined:toolScopes[tool as keyof typeof toolScopes];
     if(typeof header!=='string'||header.length>8192||!/^Bearer [A-Za-z0-9._~+\/-]+=*$/i.test(header))return this.#deny(401);
     let claims:unknown;
     try{claims=await this.#deps.introspect(header.slice(7));}catch{return this.#deny(401);}
@@ -92,6 +97,7 @@ export class McpResourcePolicy {
     if(!Array.isArray(audience)||audience.length!==1||audience[0]!==this.#cfg.resource)return this.#deny(401);
     const scopes=claims.scope.split(' ').filter(Boolean);
     if(!scopes.every(s=>scopeSyntax.test(s)))return this.#deny(401);
+    if(this.mediaOnly&&!validMediaScopes(scopes))return this.#deny(403,'social:read');
     if(this.linkedInDraftOnly&&(!scopes.includes('social:read')||scopes.some(s=>!['social:read','social:draft'].includes(s))))return this.#deny(403,'social:read');
     if(this.linkedInPublication||this.fileProbe){
       const allowed=['social:read','social:draft','social:apply'];

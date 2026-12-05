@@ -1,5 +1,6 @@
 // Copyright (c) 2026 Eduardo Yauri. All rights reserved.
 import { checkAuthorizationEntry } from '../auth/authorization-entry.ts';
+import { MEDIA_SCOPES,validMediaScopeString } from '../auth/media-scope.ts';
 export const origin='https://social.kairoseth.com';
 export const resource=origin+'/mcp';
 export const issuer=origin+'/realms/smm';
@@ -13,11 +14,12 @@ export const tokenPath=oidc+'token';
 export const revocationPath=oidc+'revoke';
 export const introspectionPath=oidc+'token/introspect';
 export function validCallback(s:string){return /^https:\/\/chatgpt\.com\/connector\/oauth\/[A-Za-z0-9_-]+$/.test(s);}
-export type ConnectionMode='status'|'drafts'|'publication';
+export type ConnectionMode='status'|'drafts'|'publication'|'media';
 function allowedScope(scope:string|null,mode:ConnectionMode,fileProbe=false){
   // Probe accepts existing OAuth grants, never publication operations.
   if(fileProbe&&mode!=='status')return false;
   if(fileProbe)mode='publication';
+  if(mode==='media')return validMediaScopeString(scope);
   if(scope==='social:read')return true;
   if(mode==='status'||scope===null)return false;
   const scopes=scope.split(' ');
@@ -27,7 +29,7 @@ function allowedScope(scope:string|null,mode:ConnectionMode,fileProbe=false){
 export function authorizationMetadata(mode:ConnectionMode='status',fileProbe=false){
   if(fileProbe&&mode!=='status')throw Error('invalid probe mode');
   return {issuer,authorization_endpoint:origin+authorizationPath,token_endpoint:origin+tokenPath,
-    revocation_endpoint:origin+revocationPath,scopes_supported:mode==='publication'||fileProbe?['social:read','social:draft','social:apply']:mode==='drafts'?['social:read','social:draft']:['social:read'],
+    revocation_endpoint:origin+revocationPath,scopes_supported:mode==='media'?[...MEDIA_SCOPES]:mode==='publication'||fileProbe?['social:read','social:draft','social:apply']:mode==='drafts'?['social:read','social:draft']:['social:read'],
     response_types_supported:['code'],grant_types_supported:['authorization_code','refresh_token'],
     token_endpoint_auth_methods_supported:['client_secret_basic'],
     revocation_endpoint_auth_methods_supported:['client_secret_basic'],code_challenge_methods_supported:['S256']};
