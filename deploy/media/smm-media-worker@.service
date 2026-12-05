@@ -1,0 +1,37 @@
+[Unit]
+Description=SMM isolated image normalization worker
+CollectMode=inactive-or-failed
+
+[Service]
+Type=exec
+ExecStart=/opt/smm-media-worker/pillow-13.0.0/venv/bin/python -I -B -u /opt/smm-media-worker/pillow-13.0.0/normalize_image.py
+StandardInput=socket
+StandardOutput=socket
+StandardError=null
+DynamicUser=yes
+NoNewPrivileges=yes
+PrivateNetwork=yes
+PrivateDevices=yes
+PrivateTmp=yes
+ProtectSystem=strict
+ProtectHome=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectControlGroups=yes
+RestrictNamespaces=yes
+RestrictSUIDSGID=yes
+RestrictAddressFamilies=AF_UNIX
+SystemCallFilter=~socket socketpair
+SystemCallErrorNumber=EPERM
+LimitCORE=0
+CapabilityBoundingSet=
+TemporaryFileSystem=/run:ro
+InaccessiblePaths=-/var/lib/docker -/var/lib/containerd
+MemoryMax=512M
+MemorySwapMax=0
+CPUQuota=100%
+TasksMax=16
+RuntimeMaxSec=15s
+TimeoutStopSec=1s
+KillMode=control-group
+UMask=0077
