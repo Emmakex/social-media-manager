@@ -1,0 +1,37 @@
+# LinkedIn image API compatibility — offline contract review
+
+Date: 2026-12-05. Scope: PR #52. No real provider requests, credentials, publication, public route or production configuration.
+
+## Verified baseline
+
+CI run 47560654348 on 375bd14d2fedf406e4afcb81eac15db2c57bfe66 passed Core, Media, authenticated Mongo and actual disposable Keycloak. The simulation test emitted IMAGE_SIMULATION_DURABLE_EXCLUSIVE_CLAIMS_AND_NO_REPLAY_OK. Core reported 157 general + 3 SDK/gateway + 3 consecutive browser runs + 9 existing Mongo + 2 image Mongo + 1 durable simulation test. Separate authenticated Mongo passed; npm audit reported zero vulnerabilities. The simulator still contains only closed mocks.
+
+## Documentation review
+
+Official references reviewed 2026-12-05:
+
+- Self-service Share on LinkedIn: https://learn.microsoft.com/en-us/linkedin/consumer/integrations/self-serve/share-on-linkedin
+- Assets API (202604 documentation): https://learn.microsoft.com/en-us/linkedin/marketing/community-management/shares/vector-asset-api?view=li-lms-2026-04
+- Images API (202610 documentation): https://learn.microsoft.com/en-us/linkedin/marketing/community-management/shares/images-api?view=li-lms-2026-10
+- Posts API (202609 documentation): https://learn.microsoft.com/en-us/linkedin/marketing/community-management/shares/posts-api?view=li-lms-2026-09
+- Legacy UGC schema: https://learn.microsoft.com/en-us/linkedin/compliance/integrations/shares/ugc-post-api
+
+The self-service guide still describes v2/assets + v2/ugcPosts with w_member_social. Its upload prose says POST while its curl --upload-file example implies PUT; the Assets API explicitly documents PUT, synchronous upload and a 201 example. The current mock upload adapter deliberately accepts only its narrow sync=1 contract. The guide's example uses sync=0; actual app compatibility with the chosen synchronous legacy transport is unverified. The legacy example has media description and title, not a demonstrated personal-image accessibility ALT field. Do not silently substitute description for ALT or discard approved ALT.
+
+The versioned Images + Posts APIs use a different initialization action, asynchronous upload, image URN, availability states and post content.media schema including altText. The Images documentation says w_member_social alone does not permit GET on the versioned Images API. This is a material blocker for our conservative availability gate. Do not infer access from scopes or a successful text pilot. The documented modern API can use older assets in some contexts, but this project deliberately does not convert identifiers or fall back between API families.
+
+## Pure contract candidate
+
+src/providers/linkedin-rest-image-contract.ts is a data-only candidate, not an adapter. It fixes the reviewed documentation version 202610 for fixture requests; actual supported version and entitlement require separate verification. It produces no network calls, Authorization headers, execution permits or live provider receipts. The existing text and legacy upload adapters and simulation state machine remain unchanged.
+
+- Initialize request binds the approved hash and bytes, and derives the same account identity hash from client ID and personal subject as the enrollment reader.
+- Initialization response parsing checks the exact image URN, reviewed HTTPS host and image-specific route, asynchronous sync=0 marker and capability expiry. Returned upload URLs are transient secret-bearing capabilities; do not log or persist them. This narrower accepted shape is intentional and may reject other legitimate provider responses until reviewed.
+- Availability requires an exact owner and image URN with a successful nonredirected response and AVAILABLE status. Processing, waiting, failed and unverifiable states remain distinct.
+- Post fixture construction requires a matching upload binding (plan ID, plan hash, image digest, account, API version and image URN) plus an availability observation no older than 30 seconds, after upload, within plan validity. This freshness threshold is a conservative proposed policy, not a LinkedIn requirement. It preserves exact commentary and ALT. Neither binding nor observations are authenticated by the pure builder; future runtime must supply them from a durable trusted claim and provider transport. No authorization to execute is implied.
+- Response fixture classification requires 201 plus a valid post URN for acceptance, keeps verification false, and marks ambiguous outcomes for reconciliation. No retries.
+
+Five unit tests cover the pure request and response contract, including mismatched identity/hash/bytes, URL validation, stale or absent availability, exact commentary and ALT, and ambiguous receipt. New CI must be observed before claiming success. No mock success proves actual app support, rendering behavior, readiness, or access.
+
+## Next release gates
+
+Do not select a production API family until app product permissions, the exact supported endpoint/version and accessibility behavior are established. Review the provider readiness strategy first, including what can be observed with the existing grant; no new OAuth grants or asset creation without separate authorization. Claim-aware retention, separate execution authorization and durable reconciliation are still open. Keep publication disabled.
