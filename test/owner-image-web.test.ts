@@ -56,10 +56,11 @@ async function setup(root:string){
   server.requestTimeout=10000;
   await new Promise<void>((ok,fail)=>{server.once('error',fail);server.listen(0,'127.0.0.1',ok);});
   const a=server.address();assert.ok(a&&typeof a!=='string');
+  const port=a.port;
   type Headers=Record<string,string|string[]>;
   function call(method:string,path:string,headers:Headers={},body=''){
     return new Promise<{status:number;headers:IncomingHttpHeaders;body:string}>((ok,fail)=>{
-      const req=request({hostname:'127.0.0.1',port:a!.port,method,path,headers:{host,'content-length':String(Buffer.byteLength(body)),...headers}},res=>{
+      const req=request({hostname:'127.0.0.1',port,method,path,headers:{host,'content-length':String(Buffer.byteLength(body)),...headers}},res=>{
         const chunks:Buffer[]=[];res.on('data',b=>chunks.push(Buffer.from(b)));res.on('error',fail);
         res.on('end',()=>ok({status:res.statusCode!,headers:res.headers,body:Buffer.concat(chunks).toString('utf8')}));
       });req.on('error',fail);req.setTimeout(5000,()=>req.destroy(Error('test request timeout')));req.end(body);
@@ -107,7 +108,8 @@ test('loopback HTTP image owner review requires independent secure session and o
   const {r,fields}=await f.preview(cookie);
   assert.equal(r.headers['cache-control'],'no-store');
   assert.equal(r.headers['referrer-policy'],'strict-origin');
-  assert.match(r.headers['content-security-policy']??'',/default-src 'none'; img-src data:/);
+  const csp=r.headers['content-security-policy'];assert.equal(typeof csp,'string');
+  assert.match(csp as string,/default-src 'none'; img-src data:/);
   assert.ok(r.body.includes('data:image/png;base64,'+bytes.toString('base64')));
   assert.ok(r.body.includes('Synthetic HTTP review &lt;script&gt;test&lt;/script&gt;'));
   assert.ok(r.body.includes('alt="Synthetic ALT &lt;tag&gt;"'));
