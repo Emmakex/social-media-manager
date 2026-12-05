@@ -72,6 +72,45 @@ jobs:
           test "$("$candidate" --version)" = v24.23.0
           "$candidate" --experimental-strip-types --test test/media-maintenance.test.ts test/media-runtime.test.ts test/media-oauth-sdk.integration.ts test/media-public-mode.integration.ts
           echo NODE24_LAB_COMPATIBILITY_OK_NO_INSTALL
+  mongo-image-auth:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22.23.5'
+      - run: npm ci --ignore-scripts --no-audit --no-fund
+      - name: Authenticated image review Mongo least-privilege lab
+        env:
+          SMM_MONGO_AUTH_INTEGRATION: '1'
+        run: |
+          set -Eeuo pipefail
+          umask 077
+          work=$(mktemp -d "$RUNNER_TEMP/smm-mongo-auth.XXXXXXXX")
+          container=''
+          cleanup() {
+            if [[ -n "$container" ]]; then
+              docker rm -f "$container" >/dev/null 2>&1 || true
+              if docker inspect "$container" >/dev/null 2>&1; then
+                echo MONGO_AUTH_LAB_CLEANUP_FAILED >&2
+                rm -rf -- "$work"
+                return 1
+              fi
+            fi
+            rm -rf -- "$work"
+          }
+          trap cleanup EXIT
+          export SMM_CI_MONGO_ADMIN_PASSWORD=$(openssl rand -hex 32)
+          printf 'MONGO_INITDB_ROOT_USERNAME=smm_ci_image_admin\nMONGO_INITDB_ROOT_PASSWORD=%s\n' "$SMM_CI_MONGO_ADMIN_PASSWORD" > "$work/mongo.env"
+          name="smm-mongo-auth-$(openssl rand -hex 12)"
+          container=$(docker run --rm -d --name "$name" --publish 127.0.0.1:27019:27017 --env-file "$work/mongo.env" mongo:8.0)
+          rm -- "$work/mongo.env"
+          node --check test/mongo-image-auth.integration.mjs
+          node --experimental-strip-types --test test/mongo-image-auth.integration.mjs
+          echo MONGO_AUTH_LAB_TESTS_OK_NO_PRODUCTION
   issuer-lab:
     if: github.ref_name == 'feat/keycloak-issuer-lab' || github.head_ref == 'feat/keycloak-issuer-lab' || github.ref_name == 'feat/staging-real-e2e' || github.head_ref == 'feat/staging-real-e2e' || github.ref_name == 'feat/private-compose-deployment' || github.head_ref == 'feat/private-compose-deployment' || github.ref_name == 'feat/private-ovh-bootstrap' || github.head_ref == 'feat/private-ovh-bootstrap' || github.ref_name == 'feat/ovh-private-smoke' || github.head_ref == 'feat/ovh-private-smoke' || github.ref_name == 'feat/private-runtime-supervision' || github.head_ref == 'feat/private-runtime-supervision' || github.ref_name == 'feat/readonly-connection-gate' || github.head_ref == 'feat/readonly-connection-gate' || github.ref_name == 'feat/chatgpt-confidential-oauth' || github.head_ref == 'feat/chatgpt-confidential-oauth' || github.ref_name == 'feat/public-realm-config' || github.head_ref == 'feat/public-realm-config' || github.ref_name == 'feat/public-realm-import-lab' || github.head_ref == 'feat/public-realm-import-lab' || github.ref_name == 'feat/public-connection-runtime' || github.head_ref == 'feat/public-connection-runtime' || github.ref_name == 'fix/chatgpt-ui-locales' || github.head_ref == 'fix/chatgpt-ui-locales'
     runs-on: ubuntu-latest
