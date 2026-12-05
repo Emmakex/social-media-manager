@@ -5,6 +5,7 @@ import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
 import { parseImagePlan,imagePlanHash } from '../src/core/linkedin-image-plan.ts';
 import { REST_IMAGE_CONTRACT_VERSION,prepareRestImageInitializeCandidate,parseRestImageInitialization,
+  prepareRestImageUploadCandidate,classifyRestImageUploadObservation,
   classifyRestImageAvailability,prepareRestImagePostCandidate,classifyRestImagePostObservation } from '../src/providers/linkedin-rest-image-contract.ts';
 
 const now=1700000000000;
@@ -105,4 +106,39 @@ test('provider acceptance requires an exact receipt; all uncertain outcomes requ
     assert.deepEqual(classifyRestImagePostObservation(status,redirected,id),
       {state:'unknown',verified:false,reconciliationRequired:true});
   }
+});
+
+test('asynchronous upload contract copies exact approved bytes and binds initialization to the plan',()=>{
+  const make=()=>({...init(),initialization:{planId:plan.planId,hash,accountId,imageSha256:plan.image.sha256,
+    version:REST_IMAGE_CONTRACT_VERSION,observedAt:now-1000,body:registration()}});
+  const input=make(),r=prepareRestImageUploadCandidate(input,now);
+  assert.equal(r.method,'PUT');assert.equal(r.url,uploadUrl);
+  assert.equal(r.image,image);assert.equal(r.headers['content-type'],plan.image.mime);
+  assert.equal(Object.hasOwn(r.headers,'authorization'),false);
+  assert.equal(r.contractOnly,true);assert.equal(r.publicationEnabled,false);
+  assert.deepEqual(r.body,bytes);
+  input.bytes[0]^=1;assert.deepEqual(r.body,bytes);
+  for(const initialization of [
+    {...make().initialization,planId:plan.draftId},
+    {...make().initialization,hash:'f'.repeat(64)},
+    {...make().initialization,accountId:'other'},
+    {...make().initialization,imageSha256:'f'.repeat(64)},
+    {...make().initialization,observedAt:now+1},
+    {...make().initialization,body:{value:{...registration().value,uploadUrlExpiresAt:now}}},
+    {...make().initialization,body:{value:{...registration().value,uploadUrl:uploadUrl.replace('www.linkedin.com','evil.example')}}}
+  ])assert.throws(()=>prepareRestImageUploadCandidate({...make(),initialization},now));
+  assert.throws(()=>prepareRestImageUploadCandidate({...make(),identity:{...identity,subject:'other'}},now));
+  assert.throws(()=>prepareRestImageUploadCandidate({...make(),bytes:Buffer.alloc(bytes.length)},now));
+  assert.throws(()=>prepareRestImageUploadCandidate(make(),plan.expiresAt));
+});
+test('asynchronous upload response can never establish availability or publication eligibility',()=>{
+  assert.deepEqual(classifyRestImageUploadObservation(201,false),
+    {state:'uploaded-unverified',readinessVerified:false,publicationEnabled:false,reconciliationRequired:false});
+  for(const status of [400,401,403,404,413,415,422])
+    assert.equal(classifyRestImageUploadObservation(status,false).state,'failed');
+  for(const status of [200,202,204,302,409,429,503]){
+    const r=classifyRestImageUploadObservation(status,false);
+    assert.deepEqual(r,{state:'unknown',readinessVerified:false,publicationEnabled:false,reconciliationRequired:true});
+  }
+  assert.equal(classifyRestImageUploadObservation(201,true).state,'unknown');
 });
