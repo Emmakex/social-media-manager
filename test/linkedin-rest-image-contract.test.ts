@@ -110,7 +110,7 @@ test('provider acceptance requires an exact receipt; all uncertain outcomes requ
 
 test('asynchronous upload contract copies exact approved bytes and binds initialization to the plan',()=>{
   const make=()=>({...init(),initialization:{planId:plan.planId,hash,accountId,imageSha256:plan.image.sha256,
-    version:REST_IMAGE_CONTRACT_VERSION,observedAt:now-1000,body:registration()}});
+    version:REST_IMAGE_CONTRACT_VERSION,observedAt:now-1000,body:registration()} as const});
   const input=make(),r=prepareRestImageUploadCandidate(input,now);
   assert.equal(r.method,'PUT');assert.equal(r.url,uploadUrl);
   assert.equal(r.image,image);assert.equal(r.headers['content-type'],plan.image.mime);
