@@ -9,6 +9,7 @@ import { join,resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { createIntrospector } from '../auth/introspection.ts';
 import { McpResourcePolicy } from '../auth/mcp-resource.ts';
+import { createByteProbe } from '../service/chatgpt-byte-probe.ts';
 import { startOAuthHttpLab } from '../mcp/oauth-http-lab.ts';
 import { LinkedInDraftService } from '../service/linkedin-drafts.ts';
 import { connectDraftStorage,parseDraftDatabaseUri } from '../storage/linkedin-draft-storage.ts';
@@ -121,7 +122,7 @@ export async function startPublicConnection(dir:string,caPath:string,port=18081,
     });
   });
   const policy=new McpResourcePolicy({resource,issuer},{introspect,
-    resolveBinding:async(i,s)=>i===issuer&&s===cfg.subject?{actorId:cfg.actorId,workspaceId:cfg.workspaceId,enabled:true}:null,connectionOnly:mode==='status',draftOnly:!publishing,fileProbe,linkedInDraftOnly:mode==='drafts',linkedInPublication:publishing});
+    resolveBinding:async(i,s)=>i===issuer&&s===cfg.subject?{actorId:cfg.actorId,workspaceId:cfg.workspaceId,enabled:true}:null,connectionOnly:mode==='status',draftOnly:!publishing,fileProbe,byteProbe:fileProbe,linkedInDraftOnly:mode==='drafts',linkedInPublication:publishing});
   const forbidden=new Proxy({} as PublicationService,{get(){throw Error('publication service inaccessible');}});
   // Status and draft modes never load provider credentials.
   const draftConfig=mode!=='status'?await readDraftConnectionConfig(dir):undefined;
@@ -162,8 +163,9 @@ export async function startPublicConnection(dir:string,caPath:string,port=18081,
       web=new OwnerWeb(new OwnerSessions(p=>verifyOwnerPassword(config.verifier,p)),service);
     }
   }catch(e){try{await reviewDb?.close();}finally{await db?.close();}throw e;}
+  const byteProbe=fileProbe?createByteProbe(()=>privateJson(join(dir,'file-probe-download.json'))):undefined;
   let inner:Awaited<ReturnType<typeof startOAuthHttpLab>>;
-  try{inner=await startOAuthHttpLab(forbidden,policy,{connectionOnly:mode==='status',draftOnly:!publishing,fileProbe,linkedInDrafts,linkedInExecution:execution});}
+  try{inner=await startOAuthHttpLab(forbidden,policy,{connectionOnly:mode==='status',draftOnly:!publishing,fileProbe,byteProbe,linkedInDrafts,linkedInExecution:execution});}
   catch(e){try{await reviewDb?.close();}finally{await db?.close();}throw e;}
   let active=0;
   const server=createServer({requestTimeout:10000,maxHeaderSize:16384},(req,res)=>{
@@ -202,7 +204,7 @@ export async function startPublicConnection(dir:string,caPath:string,port=18081,
         up.on('error',()=>res.destroy());up.pipe(res);
       };
       const r=mcp?httpRequest({hostname:'127.0.0.1',port:Number(inner.url.port),...opts},response):httpsRequest({...tls,...opts},response);
-      r.setTimeout(mcp&&publishing?60000:15000,()=>r.destroy(Error('timeout')));
+      r.setTimeout(mcp&&(publishing||fileProbe)?60000:15000,()=>r.destroy(Error('timeout')));
       r.on('error',()=>{if(!res.headersSent&&!res.destroyed)reply(res,502,'upstream_unavailable');else res.destroy();});
       res.once('close',()=>r.destroy());r.end(data);
     })().catch(()=>{if(!res.headersSent&&!res.destroyed)reply(res,400,'invalid_request');else res.destroy();});

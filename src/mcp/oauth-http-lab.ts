@@ -6,6 +6,7 @@ import { buildMockMcpServer } from './http-lab.ts';
 import { buildLinkedInDraftServer } from './linkedin-draft-tools.ts';
 import type { LinkedInDraftService } from '../service/linkedin-drafts.ts';
 import type { LinkedInApprovalService } from '../service/linkedin-approval.ts';
+import type { ByteProbe } from '../service/chatgpt-byte-probe.ts';
 import { registerChatGPTFileProbe } from './chatgpt-file-probe.ts';
 import { buildConnectionStatusServer } from './connection-status.ts';
 import { McpResourcePolicy } from '../auth/mcp-resource.ts';
@@ -27,12 +28,13 @@ async function parse(req:IncomingMessage){
   return JSON.parse(Buffer.concat(chunks).toString('utf8')) as unknown;
 }
 const permitted=new Set(['initialize','notifications/initialized','ping','tools/list','tools/call']);
-export async function startOAuthHttpLab(service:PublicationService,policy:McpResourcePolicy,options:Readonly<{port?:number;draftOnly?:boolean;connectionOnly?:boolean;fileProbe?:boolean;linkedInDrafts?:LinkedInDraftService;linkedInExecution?:LinkedInApprovalService}>={}){
+export async function startOAuthHttpLab(service:PublicationService,policy:McpResourcePolicy,options:Readonly<{port?:number;draftOnly?:boolean;connectionOnly?:boolean;fileProbe?:boolean;byteProbe?:ByteProbe;linkedInDrafts?:LinkedInDraftService;linkedInExecution?:LinkedInApprovalService}>={}){
   const port=options.port??0;
   if(!Number.isInteger(port)||port<0||port>65535)throw Error('invalid port');
   const draftOnly=options.draftOnly===true;
   const connectionOnly=options.connectionOnly===true;
   const fileProbe=options.fileProbe===true;
+  if(Boolean(options.byteProbe)!==policy.byteProbe||(options.byteProbe&&!fileProbe))throw Error('byte probe mode mismatch');
   if(fileProbe!==policy.fileProbe||(fileProbe&&(!connectionOnly||!draftOnly||options.linkedInDrafts||options.linkedInExecution)))throw Error('file probe mode mismatch');
   if(Boolean(options.linkedInExecution)!==policy.linkedInPublication||
     (options.linkedInExecution&&(!options.linkedInDrafts||!options.linkedInExecution.executionEnabled||draftOnly||connectionOnly||policy.linkedInDraftOnly)))throw Error('LinkedIn execution mode mismatch');
@@ -69,16 +71,16 @@ export async function startOAuthHttpLab(service:PublicationService,policy:McpRes
       if(msg.method==='tools/call'){
         if(!object(msg.params)||typeof msg.params.name!=='string'){send(res,400,{error:'Invalid tool call'});return;}
         tool=msg.params.name;
-        if(connectionOnly&&tool!=='social_get_status'&&!(fileProbe&&tool==='social_check_image_reference')){send(res,403,{error:'Read-only connection check'});return;}
+        if(connectionOnly&&tool!=='social_get_status'&&!(fileProbe&&tool==='social_check_image_reference')&&!(options.byteProbe&&tool==='social_check_image_bytes')){send(res,403,{error:'Read-only connection check'});return;}
         if(draftOnly&&tool==='social_apply_publish'){send(res,403,{error:'Publication disabled'});return;}
       }
       const result=await policy.authorize(req.headers.authorization,tool);
       if(!result.ok){deny(result);return;}
       const mcp=options.linkedInDrafts?buildLinkedInDraftServer(options.linkedInDrafts,result.context,options.linkedInExecution):connectionOnly?buildConnectionStatusServer():buildMockMcpServer(service,result.context,!draftOnly);
       if(fileProbe)registerChatGPTFileProbe(mcp,async()=>{
-        const fresh=await policy.authorize(req.headers.authorization,'social_check_image_reference');
+        const fresh=await policy.authorize(req.headers.authorization,tool==='social_check_image_bytes'?'social_check_image_bytes':'social_check_image_reference');
         if(!fresh.ok)throw Error('forbidden');return fresh;
-      });
+      },options.byteProbe);
       const transport=new StreamableHTTPServerTransport({sessionIdGenerator:undefined,enableJsonResponse:true});
       const close=()=>{void mcp.close().catch(()=>{});};
       res.once('close',close);
