@@ -58,6 +58,36 @@ export function parseRestImageInitialization(raw:unknown,now:number){
     throw Error('unexpected Images API destination');
   return Object.freeze({image,uploadUrl:v.uploadUrl,uploadUrlExpiresAt:v.uploadUrlExpiresAt});
 }
+// Pure request preparation for the documented image PUT. The initializer
+// observation must come from the same plan's durable claim in a future runtime.
+// No Authorization header or live transport is constructed here.
+export function prepareRestImageUploadCandidate(input:{
+  plan:ImagePlan;approvedHash:string;bytes:Uint8Array;identity:Identity;
+  initialization:Readonly<{planId:string;hash:string;accountId:string;imageSha256:string;
+    version:typeof REST_IMAGE_CONTRACT_VERSION;observedAt:number;body:unknown}>
+},now:number){
+  const bytes=Buffer.from(input.bytes);
+  const p=assertApprovedImagePlan(input.plan,input.approvedHash,bytes,clock(now));
+  checkedAuthor(p,input.identity);
+  const i=input.initialization;
+  if(!i||i.planId!==p.planId||i.hash!==input.approvedHash||i.accountId!==p.accountId||
+    i.imageSha256!==p.image.sha256||i.version!==REST_IMAGE_CONTRACT_VERSION||
+    !Number.isSafeInteger(i.observedAt)||i.observedAt<=0||i.observedAt>now)
+    throw Error('initialization binding mismatch');
+  const capability=parseRestImageInitialization(i.body,now);
+  return Object.freeze({url:capability.uploadUrl,method:'PUT' as const,
+    headers:Object.freeze({'content-type':p.image.mime}),body:bytes,
+    image:capability.image,uploadUrlExpiresAt:capability.uploadUrlExpiresAt,
+    contractOnly:true as const,publicationEnabled:false as const});
+}
+// A successful asynchronous byte upload does not prove availability.
+// No retry, implicit fallback, post creation or readiness assertion.
+export function classifyRestImageUploadObservation(status:number,redirected:boolean){
+  const state=redirected===false&&status===201?'uploaded-unverified':
+    redirected===false&&[400,401,403,404,413,415,422].includes(status)?'failed':'unknown';
+  return Object.freeze({state,readinessVerified:false as const,publicationEnabled:false as const,
+    reconciliationRequired:state==='unknown'});
+}
 type Availability='available'|'pending'|'failed'|'unknown';
 export function classifyRestImageAvailability(input:{image:string;owner:string;status:number;redirected:boolean;body:unknown}):Availability{
   try{
