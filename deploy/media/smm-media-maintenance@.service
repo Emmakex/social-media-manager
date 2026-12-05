@@ -1,0 +1,28 @@
+[Unit]
+Description=SMM offline asset maintenance for an explicitly registered private root
+
+[Service]
+Type=oneshot
+User=ubuntu
+Group=ubuntu
+ExecStart=/usr/bin/node --experimental-strip-types /opt/smm-media-maintenance/src/runtime/media-maintenance.ts "%f"
+UMask=0077
+NoNewPrivileges=yes
+PrivateNetwork=yes
+PrivateTmp=yes
+PrivateDevices=yes
+ProtectSystem=strict
+ProtectHome=read-only
+ReadWritePaths="%f"
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectControlGroups=yes
+RestrictNamespaces=yes
+RestrictSUIDSGID=yes
+RestrictAddressFamilies=AF_UNIX
+CapabilityBoundingSet=
+LimitCORE=0
+MemoryMax=256M
+MemorySwapMax=0
+TasksMax=32
+TimeoutStartSec=90s
