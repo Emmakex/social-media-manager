@@ -75,7 +75,8 @@ async function inspect(dir:string){
       break;
     }
     const e=event(await read(dir,files[i+1]),b,phases[i],last,image);
-    if(e.at>=b.expiresAt)throw Error('expired write stage');
+    // Recording a late provider acknowledgement is not a new provider write.
+    if(e.stage!=='registered'&&e.at>=b.expiresAt)throw Error('expired write stage');
     last=e.at;stage=e.stage;image=e.image??image;
   }
   if(names.includes(files[4])){
@@ -119,7 +120,7 @@ export async function claimAssetPilot(dir:string,raw:Binding,confirmedHash:strin
   });
   async function advance(expected:Event['stage'],next:Event['stage'],at:number,newImage?:string){
     const r=await inspect(dir);
-    if(r.binding.hash!==b.hash||r.stage!==expected||!positive(at)||at<r.last||at>=b.expiresAt)throw Error('invalid pilot transition');
+    if(r.binding.hash!==b.hash||r.stage!==expected||!positive(at)||at<r.last||(next!=='registered'&&at>=b.expiresAt))throw Error('invalid pilot transition');
     const image=newImage??r.image;
     if((next==='registered'||next==='uploading')&&(!image||!urn.test(image)))throw Error('invalid registered image');
     const index=next==='initializing'?1:next==='registered'?2:3;
