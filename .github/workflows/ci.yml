@@ -45,6 +45,10 @@ jobs:
         env:
           SMM_MONGO_INTEGRATION: '1'
         run: npm run test:integration
+      - name: Real isolated Mongo image review and physical TTL
+        env:
+          SMM_MONGO_INTEGRATION: '1'
+        run: node --experimental-strip-types --test test/mongo-image-review.integration.ts
       - name: Audit locked npm dependency graph (high and critical)
         run: npm audit --audit-level=high --registry=https://registry.npmjs.org
       - name: Test isolated Node 24.23.0 candidate (no installation)
