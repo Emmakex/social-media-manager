@@ -88,7 +88,7 @@ test('ingested synthetic asset flows into immutable SDK draft and independent ow
   const ids={draftId:draft.draftId,planId:draft.planId};
   assert.deepEqual(payload(await f.call('social_preview_image_post',ids)),draft);
   assert.equal(f.reviewRecords.size,0);
-  const view=await f.review.review(ui,f.token,...[draft.draftId,draft.planId] as [string,string]);
+  const view=await f.review.review(ui,f.token,draft.draftId,draft.planId);
   assert.ok(view.body.includes('data:image/png;base64,'+bytes.toString('base64')));
   assert.ok(view.body.includes('Synthetic image draft &lt;test&gt;'));
   const csrf=/name="csrf" value="([a-f0-9]{64})"/.exec(view.body)?.[1];assert.ok(csrf);
@@ -114,6 +114,8 @@ test('review boundary rejects mixed scopes, revocation and active storage lock',
   }
   assert.equal(f.draftRecords.size,0);
   f.setScopes(['social:read','social:draft']);
+  const oversized=await f.call('social_create_image_draft',{text:fixtureText,assetId:f.asset.assetId,extra:Array.from({length:128},()=>({key:'fixture'}))});
+  assert.equal(oversized.isError,true);assert.equal(f.draftRecords.size,0);
   const lock=join(f.root,'.smm-quota-lock');await mkdir(lock,{mode:0o700});
   try{assert.equal((await f.create()).isError,true);assert.equal(f.draftRecords.size,0);}
   finally{await rmdir(lock);}
