@@ -93,7 +93,8 @@ test('loopback HTTP image owner review requires independent secure session and o
   for(const suffix of ['&next=https://other.example','&utm_source=other','&draftId='+f.ids.draftId])
     assert.equal((await f.call('GET',f.url+suffix)).status,403);
   const loginFields={...f.ids,password};
-  for(const h of [{origin:'null'},{origin:'https://other.example'},{authorization:'Bearer synthetic'},{origin:[origin,'https://other.example']},{host:'other.example'}]){
+  const rejectedHeaders:Record<string,string|string[]>[]=[{origin:'null'},{origin:'https://other.example'},{authorization:'Bearer synthetic'},{origin:[origin,'https://other.example']},{host:'other.example'}];
+  for(const h of rejectedHeaders){
     const r=await f.post('/owner/image/login',loginFields,h);assert.ok(r.status===400||r.status===403);
   }
   assert.equal((await f.post('/owner/image/login',loginFields,{'content-type':'application/json'})).status,403);
