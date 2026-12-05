@@ -126,3 +126,17 @@ test('review boundary rejects mixed scopes, revocation and active storage lock',
   f.revoke();assert.equal((await f.create()).isError,true);
   assert.equal(f.draftRecords.size,1);assert.equal(f.reviewRecords.size,0);
 }));
+
+test('draft never extends a nearly expired asset and expires at the same boundary',async()=>fixture(async f=>{
+  f.setNow(f.asset.expiresAt-500);
+  const draft=payload(await f.create());
+  assert.equal(draft.expiresAt,f.asset.expiresAt);
+  const ids={draftId:draft.draftId,planId:draft.planId};
+  assert.deepEqual(payload(await f.call('social_preview_image_post',ids)),draft);
+  f.setNow(f.asset.expiresAt);
+  assert.equal((await f.sweep()).expired,1);
+  assert.equal((await f.call('social_preview_image_post',ids)).isError,true);
+  assert.equal((await f.create()).isError,true);
+  assert.equal(f.draftRecords.size,1);
+  assert.equal(f.reviewRecords.size,0);
+}));
