@@ -3,7 +3,7 @@
 // Uses runner-installed Chrome and Node's native WebSocket; no new dependencies.
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { createServer } from 'node:https';
+import { createServer,request } from 'node:https';
 import { spawn,execFileSync } from 'node:child_process';
 import { createHash,randomUUID,X509Certificate } from 'node:crypto';
 import { mkdtemp,mkdir,chmod,readFile,rm } from 'node:fs/promises';
@@ -43,10 +43,14 @@ async function connectCdp(url){
     socket.addEventListener('error',()=>{clearTimeout(timer);fail(Error('CDP connection failed'));},{once:true});
   });
   let id=0;
-  const pending=new Map(),requests=[];
+  const pending=new Map(),requests=[],failures=[],responses=[];
   socket.addEventListener('message',e=>{
     const message=JSON.parse(e.data);
     if(message.method==='Network.requestWillBeSent')requests.push(message.params.request.url);
+    if(message.method==='Network.loadingFailed')failures.push({type:message.params.type,error:message.params.errorText,blocked:message.params.blockedReason});
+    if(message.method==='Network.responseReceived')responses.push({type:message.params.type,status:message.params.response.status});
+    if(message.method==='Network.requestWillBeSent'&&message.params.redirectResponse)
+      responses.push({type:message.params.type,status:message.params.redirectResponse.status});
     const p=pending.get(message.id);
     if(!p)return;
     pending.delete(message.id);clearTimeout(p.timer);
@@ -64,12 +68,13 @@ async function connectCdp(url){
     if(r.exceptionDetails)throw Error('browser evaluation failed');
     return r.result.value;
   };
-  return {call,evaluate,requests,close:()=>socket.close()};
+  return {call,evaluate,requests,failures,responses,close:()=>socket.close()};
 }
 
 test('real HTTPS Chrome owner image review: native forms, secure cookie, exact preview and logout',{timeout:90000},async()=>{
   const dir=await mkdtemp(join(tmpdir(),'smm-browser-review-'));
-  let server,browser,cdp,exited;
+  let server,browser,cdp,exited,reviewUrl,labOrigin;
+  const serverResults=[];
   try{
     await chmod(dir,0o700);
     const root=join(dir,'media-assets');await mkdir(root,{mode:0o700});
@@ -95,6 +100,8 @@ test('real HTTPS Chrome owner image review: native forms, secure cookie, exact p
       })});
     let web,expectedHost,origin;
     server=createServer({key,cert,maxHeaderSize:8192},(req,res)=>{
+      res.once('finish',()=>{if(serverResults.length<32)serverResults.push({method:req.method,
+        route:(req.url??'').split('?')[0],status:res.statusCode,hostMatched:req.headers.host===expectedHost});});
       if(req.headers.host!==expectedHost||!web){res.writeHead(400);res.end();return;}
       if(req.method==='POST')posts.push({path:req.url,origin:req.headers.origin,referer:req.headers.referer});
       void dispatchOwner(req,res,web).catch(()=>{if(!res.headersSent)res.writeHead(500);res.end();});
@@ -105,10 +112,26 @@ test('real HTTPS Chrome owner image review: native forms, secure cookie, exact p
     web=new OwnerImageWeb(sessions,service,origin);
     for(const invalid of ['http://127.0.0.1:1234','https://localhost:1234','https://other.example','https://127.0.0.1:1234/path'])
       assert.throws(()=>new OwnerImageWeb(sessions,service,invalid));
-    const reviewUrl=origin+'/owner/image/review?'+new URLSearchParams({draftId:plan.draftId,planId:plan.planId});
+    reviewUrl=origin+'/owner/image/review?'+new URLSearchParams({draftId:plan.draftId,planId:plan.planId});
+    labOrigin=origin;
+    // Independently certify the exact local HTTPS handler and redirect with ordinary certificate validation.
+    const get=url=>new Promise((ok,fail)=>{
+      const req=request(url,{ca:cert,method:'GET',timeout:5000},res=>{
+        const chunks=[];res.on('data',b=>chunks.push(b));res.on('error',fail);
+        res.on('end',()=>ok({status:res.statusCode,location:res.headers.location,body:Buffer.concat(chunks).toString('utf8')}));
+      });
+      req.on('error',fail);req.on('timeout',()=>req.destroy(Error('HTTPS preflight timeout')));req.end();
+    });
+    const direct=await get(reviewUrl+'&utm_source=chatgpt.com');
+    assert.equal(direct.status,303);
+    assert.equal(new URL(direct.location,origin).href,reviewUrl);
+    const canonical=await get(reviewUrl);
+    assert.equal(canonical.status,200);assert.match(canonical.body,/type="password"/);
+    console.log('HTTPS_CANONICAL_PREFLIGHT_OK');
+    serverResults.length=0;
     const profile=join(dir,'profile');
     browser=spawn(chrome,['--headless=new','--disable-background-networking','--disable-component-update','--disable-sync',
-      '--no-first-run','--no-default-browser-check','--no-proxy-server','--host-resolver-rules=MAP * ~NOTFOUND',
+      '--no-first-run','--no-default-browser-check','--no-proxy-server','--host-resolver-rules=MAP * ~NOTFOUND, EXCLUDE 127.0.0.1',
       '--remote-debugging-address=127.0.0.1','--remote-debugging-port=0','--user-data-dir='+profile,
       '--ignore-certificate-errors-spki-list='+pin,'about:blank'],{stdio:'ignore'});
     exited=new Promise(ok=>{browser.once('exit',ok);browser.once('error',ok);});
@@ -128,7 +151,9 @@ test('real HTTPS Chrome owner image review: native forms, secure cookie, exact p
     },'local browser target');
     cdp=await connectCdp(ws);
     await cdp.call('Page.enable');await cdp.call('Runtime.enable');await cdp.call('Network.enable');
-    await cdp.call('Page.navigate',{url:reviewUrl+'&utm_source=chatgpt.com'});
+    const nav=await cdp.call('Page.navigate',{url:reviewUrl+'&utm_source=chatgpt.com'});
+    assert.equal(nav.errorText,undefined,'browser navigation rejected');
+    console.log('BROWSER_NAVIGATION_ACCEPTED');
     await poll(()=>cdp.evaluate('location.href==='+JSON.stringify(reviewUrl)+' && !!document.querySelector("input[type=password]")'),'canonical login form');
     assert.equal(await cdp.evaluate('isSecureContext'),true);
     assert.equal(await cdp.evaluate('document.querySelector("img")===null'),true);
@@ -160,6 +185,19 @@ test('real HTTPS Chrome owner image review: native forms, secure cookie, exact p
     assert.equal(records.size,1);
     assert.ok(cdp.requests.every(u=>u.startsWith(origin+'/')||u.startsWith('data:')||u==='about:blank'));
     console.log('REAL_HTTPS_BROWSER_REVIEW_OK_NO_PUBLICATION');
+  }catch(e){
+    // Diagnostic output contains only synthetic route names, statuses and booleans;
+    // never print the HTML, credential, cookie, CSRF, query string or full request.
+    let page=null;
+    if(cdp){
+      try{page=await cdp.evaluate('({canonical:location.href==='+JSON.stringify(reviewUrl)+
+        ',loopback:location.origin==='+JSON.stringify(labOrigin)+
+        ',ready:document.readyState,secure:isSecureContext,login:!!document.querySelector("input[type=password]"),image:!!document.querySelector("img")})');}
+      catch{/* retain other observations */}
+    }
+    console.log('BROWSER_FIXTURE_DIAGNOSTICS '+JSON.stringify({serverResults,page,
+      responses:cdp?.responses.slice(-16),failures:cdp?.failures.slice(-16)}));
+    throw e;
   }finally{
     cdp?.close();
     if(browser){
