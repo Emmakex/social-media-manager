@@ -97,17 +97,25 @@ export async function claimAssetPilot(dir:string,raw:Binding,confirmedHash:strin
   // One directory per owner-local fixture, permanently retained; no overwrite.
   await mkdir(dir,{mode:0o700});await sync(parent);
   await persist(dir,files[0],{binding:b,at:now});
+  // A claim handle is not re-openable. Reject overlapping operations even within
+  // its single trusted process. After any failed write/transition, stop using it.
+  let busy=false,blocked=false;
+  async function once<T>(fn:()=>Promise<T>):Promise<T>{
+    if(busy||blocked)throw Error('pilot handle unavailable');
+    busy=true;
+    try{return await fn();}catch(e){blocked=true;throw e;}finally{busy=false;}
+  }
   return Object.freeze({
-    async initializing(at:number){await advance('claimed','initializing',at);},
-    async registered(image:string,at:number){await advance('initializing','registered',at,image);},
-    async uploading(at:number){await advance('registered','uploading',at);},
-    async finish(state:State,at:number){
+    async initializing(at:number){await once(()=>advance('claimed','initializing',at));},
+    async registered(image:string,at:number){await once(()=>advance('initializing','registered',at,image));},
+    async uploading(at:number){await once(()=>advance('registered','uploading',at));},
+    async finish(state:State,at:number){return once(async()=>{
       const r=await inspect(dir);
       if(r.binding.hash!==b.hash||r.stage==='outcome'||!positive(at)||at<r.last||
         !['uploaded-unverified','failed','unknown'].includes(state)||(state==='uploaded-unverified'&&r.stage!=='uploading'))throw Error('invalid pilot outcome');
       await persist(dir,files[4],{schema,hash:b.hash,stage:'outcome',at,...(r.image?{image:r.image}:{}),state});
-      return inspectAssetPilotJournal(dir);
-    }
+      const receipt=await inspectAssetPilotJournal(dir);blocked=true;return receipt;
+    });}
   });
   async function advance(expected:Event['stage'],next:Event['stage'],at:number,newImage?:string){
     const r=await inspect(dir);
