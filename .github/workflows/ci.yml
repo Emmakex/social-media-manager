@@ -47,6 +47,18 @@ jobs:
         run: npm run test:integration
       - name: Audit locked npm dependency graph (high and critical)
         run: npm audit --audit-level=high --registry=https://registry.npmjs.org
+      - name: Test isolated Node 24.23.0 candidate (no installation)
+        run: |
+          work=$(mktemp -d "$RUNNER_TEMP/smm-node24.XXXXXXXX")
+          trap 'rm -rf -- "$work"' EXIT
+          archive=node-v24.23.0-linux-x64.tar.xz
+          curl --fail --silent --show-error --proto '=https' --connect-timeout 10 --max-time 120 --max-filesize 67108864 --output "$work/$archive" "https://nodejs.org/dist/v24.23.0/$archive"
+          printf '%s  %s\n' 2fc22187ff0f84142061112bb34fa8e1f5161172f0735b8aa98ba45917fa2369 "$work/$archive" | sha256sum -c -
+          tar -xJf "$work/$archive" -C "$work" --no-same-owner --no-same-permissions node-v24.23.0-linux-x64/bin/node
+          candidate="$work/node-v24.23.0-linux-x64/bin/node"
+          test "$("$candidate" --version)" = v24.23.0
+          "$candidate" --experimental-strip-types --test test/media-maintenance.test.ts test/media-runtime.test.ts test/media-oauth-sdk.integration.ts test/media-public-mode.integration.ts
+          echo NODE24_LAB_COMPATIBILITY_OK_NO_INSTALL
   issuer-lab:
     if: github.ref_name == 'feat/keycloak-issuer-lab' || github.head_ref == 'feat/keycloak-issuer-lab' || github.ref_name == 'feat/staging-real-e2e' || github.head_ref == 'feat/staging-real-e2e' || github.ref_name == 'feat/private-compose-deployment' || github.head_ref == 'feat/private-compose-deployment' || github.ref_name == 'feat/private-ovh-bootstrap' || github.head_ref == 'feat/private-ovh-bootstrap' || github.ref_name == 'feat/ovh-private-smoke' || github.head_ref == 'feat/ovh-private-smoke' || github.ref_name == 'feat/private-runtime-supervision' || github.head_ref == 'feat/private-runtime-supervision' || github.ref_name == 'feat/readonly-connection-gate' || github.head_ref == 'feat/readonly-connection-gate' || github.ref_name == 'feat/chatgpt-confidential-oauth' || github.head_ref == 'feat/chatgpt-confidential-oauth' || github.ref_name == 'feat/public-realm-config' || github.head_ref == 'feat/public-realm-config' || github.ref_name == 'feat/public-realm-import-lab' || github.head_ref == 'feat/public-realm-import-lab' || github.ref_name == 'feat/public-connection-runtime' || github.head_ref == 'feat/public-connection-runtime' || github.ref_name == 'fix/chatgpt-ui-locales' || github.head_ref == 'fix/chatgpt-ui-locales'
     runs-on: ubuntu-latest
@@ -101,6 +113,8 @@ jobs:
           wheels=("$RUNNER_TEMP"/smm-wheel/*.whl)
           test "${#wheels[@]}" -eq 1
           python -I scripts/prepare-media-worker.py --wheel "${wheels[0]}" --output "$RUNNER_TEMP/smm-worker-candidate"
+      - name: Inventory exact Pillow wheel ELF dependencies and advisory symbols
+        run: python -I scripts/inspect-media-native.py --worker "$RUNNER_TEMP/smm-worker-candidate"
       - uses: actions/setup-node@v4
         with:
           node-version: '22.23.5'
