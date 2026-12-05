@@ -24,7 +24,7 @@ const init=()=>({plan,approvedHash:hash,bytes:Buffer.from(bytes),identity:{...id
 const registration=()=>({value:{image,uploadUrl,uploadUrlExpiresAt:now+60000}});
 const readiness=()=>({status:200,redirected:false,body:{owner,id:image,status:'AVAILABLE'},observedAt:now-1000});
 const post=()=>({...init(),binding:{schema:'rest-image-upload-contract-v1' as const,version:REST_IMAGE_CONTRACT_VERSION,
-  planId:plan.planId,hash,imageSha256:plan.image.sha256,accountId,image,uploadedAt:now-2000},readiness:readiness()});
+  planId:plan.planId,hash,imageSha256:plan.image.sha256,accountId,image,uploadedAt:now-2000} as const,readiness:readiness()});
 
 test('versioned offline initialization binds personal author, exact plan and bytes without credentials',()=>{
   const r=prepareRestImageInitializeCandidate(init(),now);
