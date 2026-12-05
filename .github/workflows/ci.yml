@@ -30,15 +30,6 @@ jobs:
       - run: node --version
       - name: Install locked dependencies
         run: npm ci --ignore-scripts --no-audit --no-fund
-      - name: Temporary Zod lock preview (read-only repo)
-        if: github.head_ref == 'phase-9/media-ingestion-r2'
-        run: |
-          mkdir -m 700 "$RUNNER_TEMP/smm-zod-preview"
-          cp package.json package-lock.json "$RUNNER_TEMP/smm-zod-preview/"
-          cd "$RUNNER_TEMP/smm-zod-preview"
-          npm install --package-lock-only --ignore-scripts --save-dev --save-exact --no-audit --no-fund --registry=https://registry.npmjs.org zod@4.6.7
-          node --input-type=module -e "import fs from 'node:fs'; const p=JSON.parse(fs.readFileSync('package-lock.json','utf8')); console.log('ZOD_LOCK_PREVIEW='+JSON.stringify(p.packages['node_modules/zod'])); console.log('ROOT_LOCK_PREVIEW='+JSON.stringify(p.packages['']));"
-          diff -u "$GITHUB_WORKSPACE/package-lock.json" package-lock.json || test "$?" -eq 1
       - run: npm run typecheck
       - run: npm run check
       - name: Validate read-only OVH scripts
