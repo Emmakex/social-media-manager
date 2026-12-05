@@ -25,7 +25,7 @@ if(!['/usr/bin/google-chrome','/usr/bin/google-chrome-stable','/usr/bin/chromium
   throw Error('reviewed runner browser path required');
 if(process.getuid?.()===0)throw Error('browser fixture must run unprivileged');
 const workspace='smm-owner-workspace',password='b'.repeat(64),account='linkedin-personal:'+'a'.repeat(64);
-const bytes=Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+a6VEAAAAASUVORK5CYII=','base64');
+const bytes=Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAIAAACQd1PeAAAADElEQVR4nGPQLIwEAAG6APQlexPzAAAAAElFTkSuQmCC','base64');
 
 async function poll(fn,label,ms=12000){
   const until=performance.now()+ms;
