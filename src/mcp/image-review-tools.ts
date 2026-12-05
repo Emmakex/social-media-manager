@@ -10,7 +10,7 @@ type Access=Readonly<{context:Context;scopes:readonly string[]}>;
 type Dependencies={drafts:Pick<LinkedInImageDraftService,'create'|'preview'>;reviews:Pick<OwnerImageApprovalService,'receipt'>;authorize:()=>Promise<Access>};
 const id=z.string().regex(/^[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/);
 export function buildImageReviewServer(d:Dependencies){
-  const server=new McpServer({name:'kairoseth-social-media-manager-image-review',version:'0.1.0'});
+  const server=new McpServer({name:'kairoseth-social-media-manager-image-review',version:'0.1.0'},{maxToolInputElements:64});
   const run=async(scope:string,fn:(context:Context)=>Promise<unknown>)=>{
     try{
       const a=await d.authorize(),c=a.context;
