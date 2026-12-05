@@ -41,6 +41,8 @@ test('real SDK advertises ingestion to read grant, challenges missing scope, and
  const list=await rpc('media-token','tools/list');assert.equal(list.status,200);assert.deepEqual(list.json.result.tools.map((t:{name:string})=>t.name).sort(),['social_get_status','social_ingest_image']);
  const descriptor=list.json.result.tools.find((t:{name:string})=>t.name==='social_ingest_image');assert.deepEqual(descriptor._meta['openai/fileParams'],['image']);
  const args={image:{file_id:'fixture',download_url:'https://files.example.test/image',mime_type:'image/png'},alt_text:'fixture'};
+ const oversized=await rpc('media-token','tools/call',{name:'social_ingest_image',arguments:{...args,extra:Array.from({length:128},()=>({key:'fixture'}))}});
+ assert.equal(oversized.status,200);assert.equal(oversized.json.result.isError,true);assert.equal(downloads,0);assert.deepEqual(await readdir(root),[]);
  const denied=await rpc('read-token','tools/call',{name:'social_ingest_image',arguments:args});
  assert.equal(denied.status,200);assert.equal(denied.json.result.isError,true);
  const challenges=denied.json.result._meta['mcp/www_authenticate'];assert.equal(challenges.length,1);
