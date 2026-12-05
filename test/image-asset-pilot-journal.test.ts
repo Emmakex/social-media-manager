@@ -1,0 +1,84 @@
+// Copyright (c) 2026 Eduardo Yauri. All rights reserved.
+// Real local filesystem journal, synthetic identities only; no provider access.
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { mkdtemp,chmod,readFile,readdir,stat,writeFile,symlink,rm } from 'node:fs/promises';
+import { join } from 'node:path';
+import { tmpdir } from 'node:os';
+import { createAssetPilotBinding,claimAssetPilot,inspectAssetPilotJournal } from '../src/storage/image-asset-pilot-journal.ts';
+const now=1700000000000;
+const binding=createAssetPilotBinding('linkedin-personal:'+'a'.repeat(64),'b'.repeat(64),now+60000);
+const image='urn:li:image:CI_SYNTHETIC_1';
+async function fixture(fn:(dir:string)=>Promise<void>){
+  const root=await mkdtemp(join(tmpdir(),'smm-asset-journal-'));
+  try{await chmod(root,0o700);await fn(join(root,'image-asset-pilot'));}
+  finally{await rm(root,{recursive:true,force:true});}
+}
+test('asset pilot requires exact confirmation and permits a single durable claim across contenders',async()=>fixture(async dir=>{
+  await assert.rejects(claimAssetPilot(dir,binding,'c'.repeat(64),now));
+  await assert.rejects(claimAssetPilot(dir,binding,binding.hash,binding.expiresAt));
+  const results=await Promise.allSettled([claimAssetPilot(dir,binding,binding.hash,now),claimAssetPilot(dir,binding,binding.hash,now)]);
+  assert.equal(results.filter(r=>r.status==='fulfilled').length,1);
+  const win=results.find(r=>r.status==='fulfilled');assert.ok(win);
+  assert.equal((await stat(dir)).mode&0o777,0o700);
+  assert.equal((await inspectAssetPilotJournal(dir)).state,'unknown');
+  const h=win.value;
+  await h.initializing(now+1);await h.registered(image,now+2);await h.uploading(now+3);
+  const receipt=await h.finish('uploaded-unverified',now+4);
+  assert.deepEqual(receipt,{hash:binding.hash,stage:'outcome',image,state:'uploaded-unverified',
+    readinessVerified:false,publicationEnabled:false,reconciliationRequired:true,retryAllowed:false});
+  assert.deepEqual(await inspectAssetPilotJournal(dir),receipt);
+  await assert.rejects(claimAssetPilot(dir,binding,binding.hash,now+5));
+  await assert.rejects(h.finish('failed',now+5));
+  const names=(await readdir(dir)).sort();assert.equal(names.length,5);
+  for(const name of names){
+    const file=join(dir,name);
+    assert.equal((await stat(file)).mode&0o777,0o600);
+    const data=await readFile(file,'utf8');
+    assert.ok(!/https:|Bearer |uploadUrl|accessToken|altText/.test(data));
+  }
+}));
+test('interrupted registration or upload is never resumable; known orphan image identity survives expiry',async()=>{
+  for(const stage of ['initializing','registered','uploading'] as const)await fixture(async dir=>{
+    const h=await claimAssetPilot(dir,binding,binding.hash,now);
+    await h.initializing(now+1);
+    if(stage!=='initializing')await h.registered(image,now+2);
+    if(stage==='uploading')await h.uploading(now+3);
+    const receipt=await inspectAssetPilotJournal(dir);
+    assert.equal(receipt.stage,stage);assert.equal(receipt.state,'unknown');
+    assert.equal(receipt.image,stage==='initializing'?null:image);
+    assert.equal(receipt.reconciliationRequired,true);
+    assert.equal(receipt.retryAllowed,false);
+    const final=await h.finish('unknown',binding.expiresAt+1);
+    assert.equal(final.image,receipt.image);assert.equal(final.retryAllowed,false);
+    await assert.rejects(claimAssetPilot(dir,binding,binding.hash,now+10));
+  });
+});
+test('journal rejects stage skipping, late writes, repeated and overlapping transitions',async()=>{
+  await fixture(async dir=>{
+    const h=await claimAssetPilot(dir,binding,binding.hash,now);
+    await assert.rejects(h.uploading(now+1));
+    await assert.rejects(h.initializing(now+2));
+    assert.equal((await inspectAssetPilotJournal(dir)).stage,'claimed');
+  });
+  await fixture(async dir=>{
+    const h=await claimAssetPilot(dir,binding,binding.hash,now);
+    const r=await Promise.allSettled([h.initializing(now+1),h.finish('failed',now+1)]);
+    assert.equal(r.filter(x=>x.status==='fulfilled').length,1);
+    assert.equal((await inspectAssetPilotJournal(dir)).stage,'initializing');
+    await assert.rejects(h.registered(image,binding.expiresAt));
+    await assert.rejects(h.registered(image,now+2));
+  });
+});
+test('corrupt, unexpected, missing or symlinked journal events fail closed without replacement',async()=>{
+  for(const kind of ['corrupt','extra','gap','symlink'] as const)await fixture(async dir=>{
+    const h=await claimAssetPilot(dir,binding,binding.hash,now);
+    if(kind==='corrupt')await writeFile(join(dir,'02-initializing.json'),'{',{mode:0o600,flag:'wx'});
+    if(kind==='extra')await writeFile(join(dir,'unexpected.json'),'{}',{mode:0o600,flag:'wx'});
+    if(kind==='gap')await writeFile(join(dir,'03-registered.json'),'{}',{mode:0o600,flag:'wx'});
+    if(kind==='symlink')await symlink(join(dir,'01-claim.json'),join(dir,'02-initializing.json'));
+    await assert.rejects(inspectAssetPilotJournal(dir));
+    await assert.rejects(h.initializing(now+1));
+    await assert.rejects(claimAssetPilot(dir,binding,binding.hash,now+2));
+  });
+});
