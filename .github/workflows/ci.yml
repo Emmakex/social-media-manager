@@ -36,6 +36,8 @@ jobs:
         run: bash -n scripts/ovh-preflight.sh && bash -n scripts/ovh-capacity-detail.sh && bash -n scripts/ovh-cleanup-preview.sh && bash -n scripts/private-ovh-bootstrap.sh && bash -n scripts/issuer-lab.sh && bash -n scripts/ovh-private-smoke.sh && bash -n scripts/ovh-private-services.sh && bash -n scripts/ovh-caddy-connection-preflight.sh
       - name: Validate offline realm configuration generator
         run: python3 -m unittest discover -s test -p 'test_public_realm.py'
+      - name: Validate literal maintenance unit generator (no installation)
+        run: python3 -m unittest discover -s test -p 'test_media_maintenance_units.py' -v
       - run: npm test
       - name: Media OAuth SDK and public gateway integration
         run: node --experimental-strip-types --test test/media-oauth-sdk.integration.ts test/media-public-mode.integration.ts
