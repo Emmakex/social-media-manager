@@ -16,7 +16,8 @@ test('image review loads exact bound bytes and renders escaped accessible previe
   const result=renderOwnerImageReview(review,csrf,1000);
   assert.equal(result.status,200);assert.equal(result.headers['cache-control'],'no-store');
   assert.match(result.headers['content-security-policy'],/default-src 'none'; img-src data:/);
-  assert.equal(result.headers['referrer-policy'],'no-referrer');
+  assert.equal(result.headers['referrer-policy'],'strict-origin');
+  assert.match(result.body,/<meta name="referrer" content="strict-origin">/);
   assert.ok(result.body.includes('src="data:image/png;base64,'+bytes.toString('base64')+'"'));
   assert.ok(result.body.includes('&lt;script&gt;alert(1)&lt;/script&gt;'));
   assert.ok(result.body.includes('alt="&quot; onerror=&quot;bad &lt;tag&gt;"'));

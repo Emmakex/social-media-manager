@@ -26,7 +26,7 @@ jobs:
           persist-credentials: false
       - uses: actions/setup-node@v4
         with:
-          node-version: '22.16.0'
+          node-version: '22.23.5'
       - run: node --version
       - name: Install locked dependencies
         run: npm ci --ignore-scripts --no-audit --no-fund
@@ -36,11 +36,141 @@ jobs:
         run: bash -n scripts/ovh-preflight.sh && bash -n scripts/ovh-capacity-detail.sh && bash -n scripts/ovh-cleanup-preview.sh && bash -n scripts/private-ovh-bootstrap.sh && bash -n scripts/issuer-lab.sh && bash -n scripts/ovh-private-smoke.sh && bash -n scripts/ovh-private-services.sh && bash -n scripts/ovh-caddy-connection-preflight.sh
       - name: Validate offline realm configuration generator
         run: python3 -m unittest discover -s test -p 'test_public_realm.py'
+      - name: Validate literal maintenance unit generator (no installation)
+        run: python3 -m unittest discover -s test -p 'test_media_maintenance_units.py' -v
       - run: npm test
+      - name: Media OAuth SDK and public gateway integration
+        run: node --experimental-strip-types --test test/media-oauth-sdk.integration.ts test/media-public-mode.integration.ts
+      - name: Real HTTPS browser image owner review (isolated)
+        env:
+          SMM_BROWSER_INTEGRATION: '1'
+        run: |
+          SMM_BROWSER_BIN=$(command -v google-chrome || command -v chromium || command -v chromium-browser)
+          export SMM_BROWSER_BIN
+          "$SMM_BROWSER_BIN" --version
+          node --check test/owner-image-browser.integration.mjs
+          for attempt in 1 2 3; do
+            echo "BROWSER_CERTIFICATION_RUN=$attempt/3"
+            node --experimental-strip-types --test test/owner-image-browser.integration.mjs
+          done
+          echo BROWSER_THREE_CONSECUTIVE_CERTIFICATIONS_OK
       - name: Real isolated MongoDB integration
         env:
           SMM_MONGO_INTEGRATION: '1'
         run: npm run test:integration
+      - name: Real isolated Mongo image review and physical TTL
+        env:
+          SMM_MONGO_INTEGRATION: '1'
+        run: node --experimental-strip-types --test test/mongo-image-review.integration.ts
+      - name: Durable image publication simulation (no provider network)
+        env:
+          SMM_IMAGE_SIMULATION_LAB: '1'
+        run: |
+          node --check test/image-publication-simulation.integration.mjs
+          node --experimental-strip-types --test test/image-publication-simulation.integration.mjs
+      - name: Audit locked npm dependency graph (high and critical)
+        run: npm audit --audit-level=high --registry=https://registry.npmjs.org
+      - name: Test isolated Node 24.23.0 candidate (no installation)
+        run: |
+          work=$(mktemp -d "$RUNNER_TEMP/smm-node24.XXXXXXXX")
+          trap 'rm -rf -- "$work"' EXIT
+          archive=node-v24.23.0-linux-x64.tar.xz
+          curl --fail --silent --show-error --proto '=https' --connect-timeout 10 --max-time 120 --max-filesize 67108864 --output "$work/$archive" "https://nodejs.org/dist/v24.23.0/$archive"
+          printf '%s  %s\n' 2fc22187ff0f84142061112bb34fa8e1f5161172f0735b8aa98ba45917fa2369 "$work/$archive" | sha256sum -c -
+          tar -xJf "$work/$archive" -C "$work" --no-same-owner --no-same-permissions node-v24.23.0-linux-x64/bin/node
+          candidate="$work/node-v24.23.0-linux-x64/bin/node"
+          test "$("$candidate" --version)" = v24.23.0
+          "$candidate" --experimental-strip-types --test test/media-maintenance.test.ts test/media-runtime.test.ts test/media-oauth-sdk.integration.ts test/media-public-mode.integration.ts
+          echo NODE24_LAB_COMPATIBILITY_OK_NO_INSTALL
+  mongo-image-auth:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22.23.5'
+      - run: npm ci --ignore-scripts --no-audit --no-fund
+      - name: Authenticated image review Mongo least-privilege lab
+        env:
+          SMM_MONGO_AUTH_INTEGRATION: '1'
+        run: |
+          set -Eeuo pipefail
+          umask 077
+          work=$(mktemp -d "$RUNNER_TEMP/smm-mongo-auth.XXXXXXXX")
+          container=''
+          cleanup() {
+            if [[ -n "$container" ]]; then
+              docker rm -f "$container" >/dev/null 2>&1 || true
+              if docker inspect "$container" >/dev/null 2>&1; then
+                echo MONGO_AUTH_LAB_CLEANUP_FAILED >&2
+                rm -rf -- "$work"
+                return 1
+              fi
+            fi
+            rm -rf -- "$work"
+          }
+          trap cleanup EXIT
+          export SMM_CI_MONGO_ADMIN_PASSWORD=$(openssl rand -hex 32)
+          printf 'MONGO_INITDB_ROOT_USERNAME=smm_ci_image_admin\nMONGO_INITDB_ROOT_PASSWORD=%s\n' "$SMM_CI_MONGO_ADMIN_PASSWORD" > "$work/mongo.env"
+          name="smm-mongo-auth-$(openssl rand -hex 12)"
+          container=$(docker run --rm -d --name "$name" --publish 127.0.0.1:27019:27017 --env-file "$work/mongo.env" mongo:8.0)
+          rm -- "$work/mongo.env"
+          node --check test/mongo-image-auth.integration.mjs
+          node --experimental-strip-types --test test/mongo-image-auth.integration.mjs
+          echo MONGO_AUTH_LAB_TESTS_OK_NO_PRODUCTION
+  image-review-issuer:
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22.23.5'
+      - run: npm ci --ignore-scripts --no-audit --no-fund
+      - name: Real isolated Keycloak image review PKCE, refresh and revocation
+        env:
+          SMM_IMAGE_ISSUER_LAB: '1'
+        run: |
+          set -Eeuo pipefail
+          test "$GITHUB_ACTIONS" = true
+          test "$RUNNER_ENVIRONMENT" = github-hosted
+          umask 077
+          export LAB_DIR=$(mktemp -d "$RUNNER_TEMP/smm-review-issuer.XXXXXXXX")
+          container=''
+          cleanup() {
+            if [[ -n "$container" ]]; then
+              docker rm -fv "$container" >/dev/null 2>&1 || true
+              if docker inspect "$container" >/dev/null 2>&1; then
+                echo IMAGE_ISSUER_LAB_CLEANUP_FAILED >&2
+                rm -rf -- "$LAB_DIR"
+                return 1
+              fi
+            fi
+            rm -rf -- "$LAB_DIR"
+          }
+          trap cleanup EXIT
+          openssl req -x509 -newkey rsa:2048 -nodes -days 1 -subj '/CN=localhost' -addext 'subjectAltName=DNS:localhost' -keyout "$LAB_DIR/tls.key" -out "$LAB_DIR/tls.crt" >/dev/null 2>&1
+          python3 scripts/image-review-issuer-lab.py prepare
+          chmod 644 "$LAB_DIR/tls.crt" "$LAB_DIR/tls.key" "$LAB_DIR/realm.json"
+          name="smm-review-issuer-$(openssl rand -hex 12)"
+          container=$(docker run --rm -d --name "$name" --publish 127.0.0.1:18443:8443 \
+            -v "$LAB_DIR/realm.json:/opt/keycloak/data/import/realm.json:ro" \
+            -v "$LAB_DIR/tls.crt:/lab/tls.crt:ro" -v "$LAB_DIR/tls.key:/lab/tls.key:ro" \
+            quay.io/keycloak/keycloak:26.8.2 start-dev --import-realm --features=resource-indicators \
+            --hostname=https://localhost:18443 --https-certificate-file=/lab/tls.crt --https-certificate-key-file=/lab/tls.key)
+          ready=0
+          for i in $(seq 1 90); do
+            if curl --silent --fail --max-time 2 --cacert "$LAB_DIR/tls.crt" 'https://localhost:18443/realms/smm-review/.well-known/openid-configuration' >/dev/null; then ready=1; break; fi
+            sleep 2
+          done
+          test "$ready" = 1 || { echo IMAGE_ISSUER_LAB_NOT_READY; exit 1; }
+          NODE_EXTRA_CA_CERTS="$LAB_DIR/tls.crt" python3 scripts/image-review-issuer-lab.py verify
+          echo IMAGE_ISSUER_LAB_COMPLETE_NO_PRODUCTION
   issuer-lab:
     if: github.ref_name == 'feat/keycloak-issuer-lab' || github.head_ref == 'feat/keycloak-issuer-lab' || github.ref_name == 'feat/staging-real-e2e' || github.head_ref == 'feat/staging-real-e2e' || github.ref_name == 'feat/private-compose-deployment' || github.head_ref == 'feat/private-compose-deployment' || github.ref_name == 'feat/private-ovh-bootstrap' || github.head_ref == 'feat/private-ovh-bootstrap' || github.ref_name == 'feat/ovh-private-smoke' || github.head_ref == 'feat/ovh-private-smoke' || github.ref_name == 'feat/private-runtime-supervision' || github.head_ref == 'feat/private-runtime-supervision' || github.ref_name == 'feat/readonly-connection-gate' || github.head_ref == 'feat/readonly-connection-gate' || github.ref_name == 'feat/chatgpt-confidential-oauth' || github.head_ref == 'feat/chatgpt-confidential-oauth' || github.ref_name == 'feat/public-realm-config' || github.head_ref == 'feat/public-realm-config' || github.ref_name == 'feat/public-realm-import-lab' || github.head_ref == 'feat/public-realm-import-lab' || github.ref_name == 'feat/public-connection-runtime' || github.head_ref == 'feat/public-connection-runtime' || github.ref_name == 'fix/chatgpt-ui-locales' || github.head_ref == 'fix/chatgpt-ui-locales'
     runs-on: ubuntu-latest
@@ -53,7 +183,7 @@ jobs:
           persist-credentials: false
       - uses: actions/setup-node@v4
         with:
-          node-version: '22.16.0'
+          node-version: '22.23.5'
       - run: npm ci --ignore-scripts --no-audit --no-fund
       - name: Isolated real issuer and persistent staging test
         env:
@@ -88,9 +218,18 @@ jobs:
           python -c "import PIL,platform,sys; assert PIL.__version__ == '13.0.0'; assert sys.version_info[:2] == (3,12); assert platform.machine() == 'x86_64'"
       - name: Run real image normalization tests
         run: python -m unittest discover -s media -p 'test_*.py' -v
+      - name: Build offline worker candidate from exact wheel (no installation)
+        run: |
+          mkdir -m 700 "$RUNNER_TEMP/smm-wheel"
+          python -m pip --isolated download --index-url https://pypi.org/simple --require-hashes --only-binary=:all: --no-deps -r media/requirements-ci.txt --dest "$RUNNER_TEMP/smm-wheel"
+          wheels=("$RUNNER_TEMP"/smm-wheel/*.whl)
+          test "${#wheels[@]}" -eq 1
+          python -I scripts/prepare-media-worker.py --wheel "${wheels[0]}" --output "$RUNNER_TEMP/smm-worker-candidate"
+      - name: Inventory exact Pillow wheel ELF dependencies and advisory symbols
+        run: python -I scripts/inspect-media-native.py --worker "$RUNNER_TEMP/smm-worker-candidate"
       - uses: actions/setup-node@v4
         with:
-          node-version: '22.16.0'
+          node-version: '22.23.5'
       - name: Test real Python to TypeScript private ingestion
         run: |
           SMM_MEDIA_PYTHON="$(command -v python)" node --experimental-strip-types --test test/image-ingestion.integration.ts

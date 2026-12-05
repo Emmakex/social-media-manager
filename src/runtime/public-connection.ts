@@ -10,6 +10,8 @@ import { pathToFileURL } from 'node:url';
 import { createIntrospector } from '../auth/introspection.ts';
 import { McpResourcePolicy } from '../auth/mcp-resource.ts';
 import { createByteProbe } from '../service/chatgpt-byte-probe.ts';
+import { createGatewayMediaRuntime } from './media-runtime.ts';
+import { retrieveChatGPTImage } from '../providers/chatgpt-image-download.ts';
 import { startOAuthHttpLab } from '../mcp/oauth-http-lab.ts';
 import { LinkedInDraftService } from '../service/linkedin-drafts.ts';
 import { connectDraftStorage,parseDraftDatabaseUri } from '../storage/linkedin-draft-storage.ts';
@@ -99,9 +101,13 @@ async function body(req:IncomingMessage){
 export async function startPublicConnection(dir:string,caPath:string,port=18081,mode:ConnectionMode='status',ownerReview=false,fileProbe=false){
   if(fileProbe&&(mode!=='status'||ownerReview))throw Error('file probe requires status-only mode');
   const publishing=mode==='publication';
-  if(ownerReview&&mode==='status')throw Error('owner review requires draft mode');
+  const mediaOnly=mode==='media';
+  // Retain already-issued media grants during a non-media rollback, status only.
+  const compatibility=!mediaOnly&&!fileProbe;
+  const connectionOnly=mode==='status'||mediaOnly;
+  if(ownerReview&&connectionOnly)throw Error('owner review requires draft mode');
   if(publishing&&!ownerReview)throw Error('publication requires owner review');
-  if(mode!=='status'&&mode!=='drafts'&&mode!=='publication')throw Error('invalid connection mode');
+  if(mode!=='status'&&mode!=='drafts'&&mode!=='publication'&&mode!=='media')throw Error('invalid connection mode');
   if(!Number.isInteger(port)||port<0||port>65535)throw Error('invalid port');
   const {cfg,callback}=await readConnectionConfig(dir);
   const ca=await readFile(caPath);const cert=new X509Certificate(ca);
@@ -122,10 +128,10 @@ export async function startPublicConnection(dir:string,caPath:string,port=18081,
     });
   });
   const policy=new McpResourcePolicy({resource,issuer},{introspect,
-    resolveBinding:async(i,s)=>i===issuer&&s===cfg.subject?{actorId:cfg.actorId,workspaceId:cfg.workspaceId,enabled:true}:null,connectionOnly:mode==='status',draftOnly:!publishing,fileProbe,byteProbe:fileProbe,linkedInDraftOnly:mode==='drafts',linkedInPublication:publishing});
+    resolveBinding:async(i,s)=>i===issuer&&s===cfg.subject?{actorId:cfg.actorId,workspaceId:cfg.workspaceId,enabled:true}:null,connectionOnly,draftOnly:!publishing,fileProbe,byteProbe:fileProbe,mediaOnly,retainedMediaCompatibility:compatibility,linkedInDraftOnly:mode==='drafts',linkedInPublication:publishing});
   const forbidden=new Proxy({} as PublicationService,{get(){throw Error('publication service inaccessible');}});
   // Status and draft modes never load provider credentials.
-  const draftConfig=mode!=='status'?await readDraftConnectionConfig(dir):undefined;
+  const draftConfig=!connectionOnly?await readDraftConnectionConfig(dir):undefined;
   const db=draftConfig?await connectDraftStorage(draftConfig.mongoUri):undefined;
   const resolveAccount=async()=>{
     if(!draftConfig)throw Error('no account binding');
@@ -164,9 +170,10 @@ export async function startPublicConnection(dir:string,caPath:string,port=18081,
     }
   }catch(e){try{await reviewDb?.close();}finally{await db?.close();}throw e;}
   const byteProbe=fileProbe?createByteProbe(()=>privateJson(join(dir,'file-probe-download.json'))):undefined;
+  const mediaRuntime=mediaOnly?await createGatewayMediaRuntime(dir,retrieveChatGPTImage):undefined;
   let inner:Awaited<ReturnType<typeof startOAuthHttpLab>>;
-  try{inner=await startOAuthHttpLab(forbidden,policy,{connectionOnly:mode==='status',draftOnly:!publishing,fileProbe,byteProbe,linkedInDrafts,linkedInExecution:execution});}
-  catch(e){try{await reviewDb?.close();}finally{await db?.close();}throw e;}
+  try{inner=await startOAuthHttpLab(forbidden,policy,{connectionOnly,draftOnly:!publishing,fileProbe,byteProbe,linkedInDrafts,linkedInExecution:execution,mediaIngestion:mediaRuntime});}
+  catch(e){try{await mediaRuntime?.close();}finally{try{await reviewDb?.close();}finally{await db?.close();}}throw e;}
   let active=0;
   const server=createServer({requestTimeout:10000,maxHeaderSize:16384},(req,res)=>{
     if(active>=24){reply(res,503,'busy');return;}
@@ -174,17 +181,21 @@ export async function startPublicConnection(dir:string,caPath:string,port=18081,
     void (async()=>{
       if(req.socket.remoteAddress!=='127.0.0.1'||req.headers.host!==publicHost){reply(res,403,'forbidden');return;}
       if(web&&isOwnerRoute(req.method??'',req.url??'')){await dispatchOwner(req,res,web);return;}
-      const route=selectRoute(req.method??'',req.url??'',callback,mode,fileProbe);
-      if(!route){reply(res,404,'not_found');return;}
+      const route=selectRoute(req.method??'',req.url??'',callback,mode,fileProbe,compatibility);
+      if(!route){
+        // Fixed diagnostic label only; never log URL, state, callback or token.
+        if(req.method==='GET'&&req.url?.split('?')[0]==='/realms/smm/protocol/openid-connect/auth'){reply(res,400,'invalid_oauth_request_or_scope');return;}
+        reply(res,404,'not_found');return;
+      }
       if(route.target==='metadata'){
-        res.writeHead(200,{'content-type':'application/json','cache-control':'no-store'});res.end(JSON.stringify(authorizationMetadata(mode,fileProbe)));return;
+        res.writeHead(200,{'content-type':'application/json','cache-control':'no-store'});res.end(JSON.stringify(authorizationMetadata(mode,fileProbe,compatibility)));return;
       }
       if(Number(req.headers['content-length']??0)>maxBody){reply(res,413,'body_limit');return;}
       const data=await body(req);
       if(req.method!=='POST'&&data.length){reply(res,400,'invalid_request');return;}
       if(route.kind){
         if(!/^application\/x-www-form-urlencoded(?:\s*;|$)/i.test(req.headers['content-type']??'')){reply(res,415,'invalid_request');return;}
-        if(route.kind!=='login'&&!validOAuthForm(route.kind,data.toString('utf8'),callback,req.headers.authorization,mode,fileProbe)){
+        if(route.kind!=='login'&&!validOAuthForm(route.kind,data.toString('utf8'),callback,req.headers.authorization,mode,fileProbe,compatibility)){
           reply(res,400,'invalid_request');return;
         }
       }
@@ -204,22 +215,22 @@ export async function startPublicConnection(dir:string,caPath:string,port=18081,
         up.on('error',()=>res.destroy());up.pipe(res);
       };
       const r=mcp?httpRequest({hostname:'127.0.0.1',port:Number(inner.url.port),...opts},response):httpsRequest({...tls,...opts},response);
-      r.setTimeout(mcp&&(publishing||fileProbe)?60000:15000,()=>r.destroy(Error('timeout')));
+      r.setTimeout(mcp&&(publishing||fileProbe||mediaOnly)?60000:15000,()=>r.destroy(Error('timeout')));
       r.on('error',()=>{if(!res.headersSent&&!res.destroyed)reply(res,502,'upstream_unavailable');else res.destroy();});
       res.once('close',()=>r.destroy());r.end(data);
     })().catch(()=>{if(!res.headersSent&&!res.destroyed)reply(res,400,'invalid_request');else res.destroy();});
   });
   server.headersTimeout=5000;
   try{await new Promise<void>((ok,fail)=>{server.once('error',fail);server.listen(port,'127.0.0.1',()=>{server.off('error',fail);ok();});});}
-  catch(e){try{await inner.close();}finally{try{await reviewDb?.close();}finally{await db?.close();}}throw e;}
+  catch(e){const stopping=mediaRuntime?.close();try{await inner.close();}finally{try{await stopping;}finally{try{await reviewDb?.close();}finally{await db?.close();}}}throw e;}
   const addr=server.address();if(!addr||typeof addr==='string')throw Error('bind failed');
-  return {port:addr.port,close:async()=>{const closing=new Promise<void>((ok,fail)=>server.close(e=>e?fail(e):ok()));server.closeAllConnections();try{await closing;}finally{try{await inner.close();}finally{try{await reviewDb?.close();}finally{await db?.close();}}}}};
+  return {port:addr.port,close:async()=>{const closing=new Promise<void>((ok,fail)=>server.close(e=>e?fail(e):ok()));server.closeAllConnections();const stopping=mediaRuntime?.close();try{await closing;}finally{try{await inner.close();}finally{try{await stopping;}finally{try{await reviewDb?.close();}finally{await db?.close();}}}}}};
 }
 async function main(){
-  if(process.getuid?.()===0||!(process.argv.length===4||(process.argv.length===5&&['--drafts','--owner-review','--publication','--file-probe'].includes(process.argv[4]))))throw Error('run as unprivileged operator with private directory and CA');
+  if(process.getuid?.()===0||!(process.argv.length===4||(process.argv.length===5&&['--drafts','--owner-review','--publication','--file-probe','--media-ingestion'].includes(process.argv[4]))))throw Error('run as unprivileged operator with private directory and CA');
   const publishing=process.argv[4]==='--publication';
   const ownerReview=process.argv[4]==='--owner-review'||publishing;
-  const mode=publishing?'publication':process.argv[4]==='--drafts'||ownerReview?'drafts':'status';
+  const mode=publishing?'publication':process.argv[4]==='--media-ingestion'?'media':process.argv[4]==='--drafts'||ownerReview?'drafts':'status';
   const app=await startPublicConnection(process.argv[2],process.argv[3],18081,mode,ownerReview,process.argv[4]==='--file-probe');
   console.log('PUBLIC_CONNECTION_LOOPBACK_READY: 127.0.0.1:'+app.port+'; mode='+mode+'; file probe='+(process.argv[4]==='--file-probe')+'; owner review='+ownerReview+'; publication '+(publishing?'enabled':'disabled'));
   let closing=false;const stop=()=>{if(closing)return;closing=true;void app.close().catch(()=>{process.exitCode=1;});};

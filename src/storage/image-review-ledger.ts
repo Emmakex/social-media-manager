@@ -25,6 +25,15 @@ export function mongoImageReviewPort(c:Collection<ImageReviewRecord>):ImageRevie
     findOne:(workspaceId,draftId,planId)=>c.findOne({_id:planId,workspaceId,draftId},{readPreference:'primary',readConcern:{level:'majority'}})
   };
 }
+// Runtime connection is read-only with respect to schema. Provision separately.
+export async function connectImageReviewPort(c:Collection<ImageReviewRecord>):Promise<ImageReviewPort>{
+  if(c.collectionName!==IMAGE_REVIEW_COLLECTION)throw Error('dedicated image review collection required');
+  const indexes=await c.listIndexes().toArray();
+  const idIndex=indexes.find(x=>x.name==='_id_');
+  if(!idIndex||Object.keys(idIndex.key).length!==1||idIndex.key._id!==1||
+    indexes.some(x=>x.expireAfterSeconds!==undefined))throw Error('invalid review evidence indexes');
+  return mongoImageReviewPort(c);
+}
 export class ImageReviewLedger{
   #port:ImageReviewPort;
   constructor(port:ImageReviewPort){this.#port=port;}

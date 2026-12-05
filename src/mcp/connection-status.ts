@@ -4,8 +4,8 @@
 import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import { z } from 'zod';
 
-export function buildConnectionStatusServer(){
-  const server=new McpServer({name:'kairoseth-social-media-connection',version:'0.1.0'});
+export function buildConnectionStatusServer(mediaOnly=false){
+  const server=new McpServer({name:'kairoseth-social-media-connection',version:'0.1.0'},mediaOnly?{maxToolInputElements:64}:undefined);
   server.registerTool('social_get_status',{
     description:'Verify the authenticated Social Media Manager connection. No account data or publication access.',
     inputSchema:z.strictObject({}),
