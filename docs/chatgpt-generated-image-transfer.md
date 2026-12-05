@@ -35,3 +35,9 @@ Plugin metadata `openai/fileParams` declares a top-level file object with requir
 4. Independently validate the Library selection and Google Drive paths, including actual byte ingestion and negative authorization tests. No other source paths are in scope.
 
 Browser upload PR #45 is excluded from the selected workflows. Do not deploy diagnostic or retrieval paths into the live text runtime without separate scoped testing. No new spend or publication authorized by this design.
+
+## Live reference diagnostic evidence — 2026-12-04
+
+The deployed temporary OAuth-compatible file probe was discovered by ChatGPT; its status call reported publication disabled. Two actual host calls succeeded: a user-attached WebP screenshot and a newly generated PNG from the same chat. Both returned referenceReceived=true, the declared MIME, bytesRetrieved=false, provenanceVerified=false, publicationEnabled=false. No file IDs or signed URLs are retained in this record. This proves native generated-image reference handoff, not byte retrieval. Library and Drive remain untested.
+
+The offline downloader candidate accepts only exact reviewed HTTPS hostnames supplied by trusted server configuration, with no default allowlist. It resolves IPv4 A records once, rejects nonpublic/special addresses, connects directly to a pinned numeric address while validating the original TLS hostname, refuses redirects, sends no OAuth credentials, bounds time and body size, and accepts only PNG/JPEG matching the response signature. Actual provider destinations have not yet been observed/reviewed, and HTTPS egress, live retrieval, full decoding and OS isolation still require separate testing. WebP references are supported by the diagnostic only; normalization currently accepts PNG/JPEG. Tests use synthetic responses and address validation, not live provider requests.
