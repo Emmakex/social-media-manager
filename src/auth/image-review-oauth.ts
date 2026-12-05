@@ -5,6 +5,7 @@ import { McpResourcePolicy,type Binding } from './mcp-resource.ts';
 
 export const IMAGE_REVIEW_RESOURCE='https://image-review.example.test/mcp';
 export const IMAGE_REVIEW_ISSUER='https://issuer.example.test/realms/smm-review';
+export const IMAGE_REVIEW_KEYCLOAK_ISSUER='https://localhost:18443/realms/smm-review';
 export const IMAGE_REVIEW_CLIENT='smm-image-review-lab';
 export const IMAGE_REVIEW_SCOPES=Object.freeze(['social:read','social:draft']);
 const tools=Object.freeze({
@@ -16,10 +17,13 @@ type Dependencies={
   introspect:(token:string)=>Promise<unknown>;
   resolveBinding:(issuer:string,subject:string)=>Promise<Binding|null>;
   now?:()=>number;
+  keycloakLab?:true;
 };
 
 export function createImageReviewOAuthPolicy(d:Dependencies){
-  const inner=new McpResourcePolicy({resource:IMAGE_REVIEW_RESOURCE,issuer:IMAGE_REVIEW_ISSUER},{
+  if(d.keycloakLab&&(process.env.GITHUB_ACTIONS!=='true'||process.env.RUNNER_ENVIRONMENT!=='github-hosted'||process.env.SMM_IMAGE_ISSUER_LAB!=='1'))throw Error('real issuer fixture is CI-only');
+  const issuer=d.keycloakLab?IMAGE_REVIEW_KEYCLOAK_ISSUER:IMAGE_REVIEW_ISSUER;
+  const inner=new McpResourcePolicy({resource:IMAGE_REVIEW_RESOURCE,issuer},{
     draftOnly:true,linkedInDraftOnly:true,now:d.now,
     introspect:async token=>{
       const c=await d.introspect(token);
