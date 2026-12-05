@@ -16,7 +16,7 @@ ProtectHome=tmpfs
 # Bind only the explicitly registered asset directory, never the OAuth config.
 RuntimeDirectory=smm-media-maintenance-%i
 RuntimeDirectoryMode=0700
-BindPaths="%f:/run/smm-media-maintenance-%i/media-assets"
+BindPaths=%f:/run/smm-media-maintenance-%i/media-assets
 InaccessiblePaths=-/var/lib/docker -/var/lib/containerd -/run/docker.sock -/run/containerd
 SystemCallFilter=~socket socketpair
 SystemCallErrorNumber=EPERM
