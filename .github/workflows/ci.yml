@@ -49,7 +49,11 @@ jobs:
           export SMM_BROWSER_BIN
           "$SMM_BROWSER_BIN" --version
           node --check test/owner-image-browser.integration.mjs
-          node --experimental-strip-types --test test/owner-image-browser.integration.mjs
+          for attempt in 1 2 3; do
+            echo "BROWSER_CERTIFICATION_RUN=$attempt/3"
+            node --experimental-strip-types --test test/owner-image-browser.integration.mjs
+          done
+          echo BROWSER_THREE_CONSECUTIVE_CERTIFICATIONS_OK
       - name: Real isolated MongoDB integration
         env:
           SMM_MONGO_INTEGRATION: '1'
