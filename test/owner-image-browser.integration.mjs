@@ -6,7 +6,7 @@ import assert from 'node:assert/strict';
 import { createServer,request } from 'node:https';
 import { spawn,execFileSync } from 'node:child_process';
 import { createHash,randomUUID,X509Certificate } from 'node:crypto';
-import { mkdtemp,mkdir,chmod,readFile,rm } from 'node:fs/promises';
+import { mkdtemp,mkdir,chmod,readFile,rm,lstat } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
@@ -57,11 +57,17 @@ async function connectCdp(url){
     if(message.error)p.fail(Error('CDP command rejected'));
     else p.ok(message.result);
   });
+  socket.addEventListener('close',()=>{
+    for(const p of pending.values()){clearTimeout(p.timer);p.fail(Error('CDP connection closed'));}
+    pending.clear();
+  });
   const call=(method,params={})=>new Promise((ok,fail)=>{
+    if(socket.readyState!==WebSocket.OPEN){fail(Error('CDP connection unavailable'));return;}
     const n=++id;
     const timer=setTimeout(()=>{pending.delete(n);fail(Error('CDP command timed out: '+method));},5000);
     pending.set(n,{ok,fail,timer});
-    socket.send(JSON.stringify({id:n,method,params}));
+    try{socket.send(JSON.stringify({id:n,method,params}));}
+    catch(e){pending.delete(n);clearTimeout(timer);fail(e);}
   });
   const evaluate=async expression=>{
     const r=await call('Runtime.evaluate',{expression,returnByValue:true,awaitPromise:true});
@@ -71,9 +77,45 @@ async function connectCdp(url){
   return {call,evaluate,requests,failures,responses,close:()=>socket.close()};
 }
 
+// Dedicated process group created by spawn(detached:true). Never use pkill or
+// a shared browser profile. Browser.close is preferred to forced termination.
+function signalFixtureGroup(browser,signal){
+  if(!Number.isSafeInteger(browser.pid)||browser.pid<=1)return false;
+  try{process.kill(-browser.pid,signal);return true;}
+  catch(e){if(e.code==='ESRCH')return false;throw e;}
+}
+async function stopFixtureBrowser(browser,exited,cdp){
+  if(!browser)return;
+  if(cdp&&browser.exitCode===null&&browser.signalCode===null){
+    const closing=cdp.call('Browser.close').catch(()=>undefined);
+    await Promise.race([closing,exited,delay(2500)]);
+    await Promise.race([exited,delay(2500)]);
+  }
+  cdp?.close();
+  // Chrome's main process can exit before the profile-writing children.
+  if(signalFixtureGroup(browser,'SIGTERM')){
+    await delay(500);
+    if(signalFixtureGroup(browser,0)){
+      signalFixtureGroup(browser,'SIGKILL');
+      await delay(500);
+    }
+  }
+  await Promise.race([exited,delay(2000)]);
+  if(browser.pid&&browser.exitCode===null&&browser.signalCode===null)
+    throw Error('fixture browser did not exit');
+}
+async function removeFixture(dir){
+  // Bounded filesystem retries are cleanup only, never a retry of review/approval.
+  await rm(dir,{recursive:true,force:true,maxRetries:10,retryDelay:100});
+  await delay(300);
+  try{await lstat(dir);}
+  catch(e){if(e.code==='ENOENT')return;throw e;}
+  throw Error('fixture directory remains after cleanup');
+}
+
 test('real HTTPS Chrome owner image review: native forms, secure cookie, exact preview and logout',{timeout:90000},async()=>{
   const dir=await mkdtemp(join(tmpdir(),'smm-browser-review-'));
-  let server,browser,cdp,exited,reviewUrl,labOrigin;
+  let server,browser,cdp,exited,reviewUrl,labOrigin,testFailure;
   const serverResults=[];
   try{
     await chmod(dir,0o700);
@@ -133,7 +175,7 @@ test('real HTTPS Chrome owner image review: native forms, secure cookie, exact p
     browser=spawn(chrome,['--headless=new','--disable-background-networking','--disable-component-update','--disable-sync',
       '--no-first-run','--no-default-browser-check','--no-proxy-server','--host-resolver-rules=MAP * ~NOTFOUND, EXCLUDE 127.0.0.1',
       '--remote-debugging-address=127.0.0.1','--remote-debugging-port=0','--user-data-dir='+profile,
-      '--ignore-certificate-errors-spki-list='+pin,'about:blank'],{stdio:'ignore'});
+      '--ignore-certificate-errors-spki-list='+pin,'about:blank'],{stdio:'ignore',detached:true});
     exited=new Promise(ok=>{browser.once('exit',ok);browser.once('error',ok);});
     const port=await poll(async()=>{
       if(browser.exitCode!==null)throw Error('browser exited');
@@ -186,6 +228,7 @@ test('real HTTPS Chrome owner image review: native forms, secure cookie, exact p
     assert.ok(cdp.requests.every(u=>u.startsWith(origin+'/')||u.startsWith('data:')||u==='about:blank'));
     console.log('REAL_HTTPS_BROWSER_REVIEW_OK_NO_PUBLICATION');
   }catch(e){
+    testFailure=e;
     // Diagnostic output contains only synthetic route names, statuses and booleans;
     // never print the HTML, credential, cookie, CSRF, query string or full request.
     let page=null;
@@ -199,13 +242,15 @@ test('real HTTPS Chrome owner image review: native forms, secure cookie, exact p
       responses:cdp?.responses.slice(-16),failures:cdp?.failures.slice(-16)}));
     throw e;
   }finally{
-    cdp?.close();
-    if(browser){
-      browser.kill('SIGTERM');
-      await Promise.race([exited,delay(3000)]);
-      if(browser.exitCode===null&&browser.signalCode===null){browser.kill('SIGKILL');await Promise.race([exited,delay(1000)]);}
-    }
-    if(server){server.closeAllConnections();await new Promise(ok=>server.close(()=>ok()));}
-    await rm(dir,{recursive:true,force:true});
+    const cleanupFailures=[];
+    try{await stopFixtureBrowser(browser,exited,cdp);}catch(e){cleanupFailures.push(e);}
+    finally{cdp?.close();}
+    try{
+      if(server){server.closeAllConnections();await new Promise((ok,fail)=>server.close(e=>e?fail(e):ok()));}
+    }catch(e){cleanupFailures.push(e);}
+    try{await removeFixture(dir);}catch(e){cleanupFailures.push(e);}
+    if(cleanupFailures.length)throw new AggregateError(
+      testFailure?[testFailure,...cleanupFailures]:cleanupFailures,'browser fixture cleanup failed');
+    console.log('BROWSER_FIXTURE_CLEANUP_OK');
   }
 });
