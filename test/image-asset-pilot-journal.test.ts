@@ -66,8 +66,10 @@ test('journal rejects stage skipping, late writes, repeated and overlapping tran
     const r=await Promise.allSettled([h.initializing(now+1),h.finish('failed',now+1)]);
     assert.equal(r.filter(x=>x.status==='fulfilled').length,1);
     assert.equal((await inspectAssetPilotJournal(dir)).stage,'initializing');
-    await assert.rejects(h.registered(image,binding.expiresAt));
-    await assert.rejects(h.registered(image,now+2));
+    await h.registered(image,binding.expiresAt);
+    assert.equal((await inspectAssetPilotJournal(dir)).image,image);
+    await assert.rejects(h.uploading(binding.expiresAt+1));
+    await assert.rejects(h.uploading(now+2));
   });
 });
 test('corrupt, unexpected, missing or symlinked journal events fail closed without replacement',async()=>{
