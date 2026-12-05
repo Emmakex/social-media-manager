@@ -60,7 +60,7 @@ WantedBy=timers.target
 """
 
 def checked_path(raw):
-    if not isinstance(raw, str) or len(raw) > 240 or not raw.startswith("/home/ubuntu/"):
+    if not isinstance(raw, str) or len(raw) > 240 or not raw.startswith(str(HOME) + "/"):
         raise ValueError("absolute registered path under /home/ubuntu required")
     parts = raw.split("/")[1:]
     if any(p in (".", "..") or not SEGMENT.fullmatch(p) for p in parts):
