@@ -17,6 +17,11 @@ SPEC = importlib.util.spec_from_file_location(
 MOD = importlib.util.module_from_spec(SPEC)
 SPEC.loader.exec_module(MOD)
 
+VERIFY_SPEC = importlib.util.spec_from_file_location(
+    "verify_private_node", Path(__file__).resolve().parents[1] / "scripts/verify-private-node.py")
+VERIFY = importlib.util.module_from_spec(VERIFY_SPEC)
+VERIFY_SPEC.loader.exec_module(VERIFY)
+
 
 class PrivateNodeStage(unittest.TestCase):
     @classmethod
@@ -149,6 +154,69 @@ class PrivateNodeStage(unittest.TestCase):
         with self.assertRaises(OSError):
             MOD.stage(self.args(archive=str(link)))
         self.assertFalse(self.out.exists())
+
+
+    def verify_args(self, **changes):
+        values = dict(directory=str(self.out), version=self.version,
+                      archive_sha256=self.pin, keyring_sha256=MOD.digest(self.keyring),
+                      binary_sha256=hashlib.sha256(self.binary).hexdigest(),
+                      signer=self.fingerprint)
+        values.update(changes)
+        return argparse.Namespace(**values)
+
+    def test_recheck_independent_pins_and_no_execution(self):
+        MOD.stage(self.args())
+        report = VERIFY.verify(self.verify_args())
+        self.assertTrue(report["matchesReviewedPins"])
+        self.assertFalse(report["binaryExecuted"])
+        self.assertFalse(report["liveExecutionEnabled"])
+        for change in ({"binary_sha256": "a" * 64}, {"signer": "A" * 40},
+                       {"keyring_sha256": "a" * 64}, {"archive_sha256": "a" * 64}):
+            with self.subTest(change=change), self.assertRaises(ValueError):
+                VERIFY.verify(self.verify_args(**change))
+
+    def test_recheck_modified_binary_and_receipt(self):
+        MOD.stage(self.args())
+        node = self.out / "node"
+        node.chmod(0o600)
+        node.write_bytes(bytes(self.binary[:-1]) + b"Y")
+        node.chmod(0o500)
+        with self.assertRaises(ValueError):
+            VERIFY.verify(self.verify_args())
+        node.chmod(0o600)
+        node.write_bytes(self.binary)
+        node.chmod(0o500)
+        receipt = self.out / "receipt.json"
+        original = receipt.read_text()
+        changed = json.loads(original)
+        changed["signatureVerified"] = 1
+        receipt.write_text(json.dumps(changed))
+        with self.assertRaises(ValueError):
+            VERIFY.verify(self.verify_args())
+        receipt.write_text(original.rstrip()[:-1] + ', "signatureVerified": true}\n')
+        with self.assertRaises(ValueError):
+            VERIFY.verify(self.verify_args())
+
+    def test_recheck_rejects_unsafe_permissions_links_and_inventory(self):
+        MOD.stage(self.args())
+        node = self.out / "node"
+        node.chmod(0o700)
+        with self.assertRaises(ValueError):
+            VERIFY.verify(self.verify_args())
+        node.chmod(0o500)
+        other = self.work / "other-node"
+        os.link(node, other)
+        with self.assertRaises(ValueError):
+            VERIFY.verify(self.verify_args())
+        other.unlink()
+        (self.out / "unexpected").write_text("extra")
+        with self.assertRaises(ValueError):
+            VERIFY.verify(self.verify_args())
+        (self.out / "unexpected").unlink()
+        node.rename(other)
+        node.symlink_to(other)
+        with self.assertRaises(OSError):
+            VERIFY.verify(self.verify_args())
 
 
 if __name__ == "__main__":
