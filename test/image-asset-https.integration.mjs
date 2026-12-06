@@ -42,7 +42,7 @@ async function withServer(tls,handler,fn){
     server.once('error',reject);server.listen(0,'127.0.0.1',()=>resolve());
   });
   const a=server.address();assert.ok(a&&typeof a==='object'&&a.address==='127.0.0.1');
-  try{await fn(a.port);}finally{
+  try{return await fn(a.port);}finally{
     await new Promise((resolve,reject)=>{
       server.close(e=>e?reject(e):resolve());
       for(const s of sockets)s.destroy();
