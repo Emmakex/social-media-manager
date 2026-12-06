@@ -2,6 +2,8 @@
 // Unmounted asset-only transport. One new HTTPS connection per request.
 // No fetch/redirect/proxy/retry layer, no Posts, GET image, refresh or deletion.
 import { request as httpsRequest } from 'node:https';
+import { createHash } from 'node:crypto';
+import { ASSET_PILOT_FIXTURE_SHA256 } from './linkedin-image-asset-pilot.ts';
 import { parseRestImageInitialization } from './linkedin-rest-image-contract.ts';
 
 const introspection='https://www.linkedin.com/oauth/v2/introspectToken';
@@ -68,6 +70,7 @@ export function createAssetPilotRequestPolicy(exchange:Exchange,now=Date.now):ty
           if(h.get('content-type')!=='image/png'||!(init.body instanceof Uint8Array)||init.body.byteLength!==838)
             throw Error('invalid upload body');
           body=Buffer.from(init.body);
+          if(createHash('sha256').update(body).digest('hex')!==ASSET_PILOT_FIXTURE_SHA256)throw Error('fixture digest rejected');
         }else{
           if(init.body!==undefined&&init.body!==null)throw Error('unexpected GET body');
           body=Buffer.alloc(0);
