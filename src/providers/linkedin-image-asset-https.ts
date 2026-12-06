@@ -101,12 +101,13 @@ export function createAssetPilotRequestPolicy(exchange:Exchange,now=Date.now):ty
     finally{active=false;}
   };
 }
-async function exchangeHttps(r:WireRequest):Promise<WireReply>{
+async function exchangeHttps(r:WireRequest,labCA?:Buffer):Promise<WireReply>{
   // No global agent or proxy. A new connection, default hostname/certificate
   // verification, TLS 1.2+, and a single end() call. Never recurse or retry.
   return new Promise((resolve,reject)=>{
     const req=httpsRequest(new URL(r.url),{
       method:r.method,agent:false,rejectUnauthorized:true,minVersion:'TLSv1.2',
+      ...(labCA?{ca:labCA}:{}),
       headers:{...r.headers,connection:'close','accept-encoding':'identity',
         ...(r.method==='GET'?{}:{'content-length':String(r.body.length)})},
       signal:r.signal
@@ -141,4 +142,30 @@ async function exchangeHttps(r:WireRequest):Promise<WireReply>{
 }
 export function createAssetPilotHttpsTransport():typeof fetch{
   return createAssetPilotRequestPolicy(exchangeHttps);
+}
+
+
+// Test-only adapter exercises the SAME private HTTPS exchange against a
+// disposable IPv4 loopback server, with an explicit ephemeral certificate.
+// No production URL is passed to the socket layer in this mode.
+export function createAssetPilotLoopbackLabTransport(port:number,ca:Buffer,now=Date.now):typeof fetch{
+  if(process.env.GITHUB_ACTIONS!=='true'||process.env.RUNNER_ENVIRONMENT!=='github-hosted'||
+    process.env.SMM_IMAGE_ASSET_TLS_LAB!=='1'||!Number.isInteger(port)||port<1024||port>65535||
+    !Buffer.isBuffer(ca)||ca.length<128||ca.length>8192)throw Error('isolated TLS lab required');
+  const certificate=Buffer.from(ca);
+  return createAssetPilotRequestPolicy(async r=>{
+    if(r.url===introspection){
+      const p=new URLSearchParams(r.body.toString('utf8'));
+      if(p.get('client_id')!=='tls-fixture-app'||p.get('client_secret')!=='tls-fixture-secret'||
+        p.get('token')!=='tls-fixture-token')throw Error('non-fixture enrollment denied');
+    }else if(r.headers.authorization!=='Bearer tls-fixture-token'){
+      throw Error('non-fixture authorization denied');
+    }
+    if(r.url===initialize&&r.body.toString('utf8')!==JSON.stringify({
+      initializeUploadRequest:{owner:'urn:li:person:TLS_FIXTURE_MEMBER'}}))throw Error('non-fixture owner denied');
+    const remote=new URL(r.url);
+    const local=new URL('https://127.0.0.1:'+port);
+    local.pathname=remote.pathname;local.search=remote.search;
+    return exchangeHttps({...r,url:local.href},certificate);
+  },now);
 }
