@@ -37,7 +37,18 @@ jobs:
       - name: Validate offline realm configuration generator
         run: python3 -m unittest discover -s test -p 'test_public_realm.py'
       - name: Verify exact owner pilot source checkout (offline Git fixtures)
-        run: python3 -I -m unittest discover -s test -p 'test_verify_image_pilot_checkout.py' -v
+        run: |
+          set -Eeuo pipefail
+          umask 077
+          python3 -I -B -m unittest discover -s test -p 'test_verify_image_pilot_checkout.py' -v
+          work=$(mktemp -d "$RUNNER_TEMP/smm-pilot-source.XXXXXXXX")
+          trap 'rm -rf -- "$work"' EXIT
+          commit=$(git -C "$GITHUB_WORKSPACE" rev-parse HEAD)
+          mkdir -m 700 "$work/release"
+          git -C "$work/release" init -q
+          git -C "$work/release" fetch --no-tags --depth 1 "file://$GITHUB_WORKSPACE" "$commit"
+          git -C "$work/release" -c core.hooksPath=/dev/null checkout --detach "$commit"
+          python3 -I -B "$GITHUB_WORKSPACE/scripts/verify-image-pilot-checkout.py" --checkout "$work/release" --commit "$commit"
       - name: Verify offline private runtime staging with disposable GPG signatures
         run: python3 -I -m unittest discover -s test -p 'test_stage_private_node.py' -v
       - name: Validate literal maintenance unit generator (no installation)
