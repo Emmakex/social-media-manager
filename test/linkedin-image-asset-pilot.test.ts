@@ -124,3 +124,52 @@ test('wrong confirmation, expiry and competing owner candidates cannot start a s
   assert.equal(t.calls.filter(x=>x==='initialize').length,1);
   assert.equal(t.calls.filter(x=>x==='upload').length,1);
 }));
+
+
+test('closed HTTPS policy composes with the owner pilot and consumes one exact sequence',async()=>fixture(async(root,dir)=>{
+  const t=fake(dir,'success'),b=await prepareLinkedInAssetPilotCandidate(root,expiresAt,t.clock);
+  const {createAssetPilotRequestPolicy}=await import('../src/providers/linkedin-image-asset-https.ts');
+  const wire:string[]=[];
+  const send=createAssetPilotRequestPolicy(async r=>{
+    wire.push(r.method+' '+r.url);
+    const v=await t.send(r.url,{method:r.method,headers:r.headers,
+      body:r.method==='GET'?undefined:r.method==='PUT'?new Uint8Array(r.body):r.body.toString('utf8'),
+      redirect:'error',cache:'no-store',signal:r.signal});
+    return {status:v.status,contentType:v.headers.get('content-type'),body:Buffer.from(await v.arrayBuffer())};
+  },t.clock);
+  const receipt=await runLinkedInAssetPilotCandidate({root,expiresAt,confirmedHash:b.hash},send,t.clock);
+  assert.equal(receipt.state,'uploaded-unverified');
+  assert.equal(receipt.journalConfirmed,true);
+  assert.equal(wire.length,6);
+  assert.deepEqual(t.calls,['introspect','userinfo','initialize','introspect','userinfo','upload']);
+  await assert.rejects(send(url,{method:'PUT',redirect:'error',cache:'no-store',signal:AbortSignal.timeout(1000)}));
+  assert.equal(wire.length,6);
+}));
+test('closed HTTPS policy refuses unexpected endpoint, redirects and retries before exchange',async()=>{
+  const {createAssetPilotRequestPolicy}=await import('../src/providers/linkedin-image-asset-https.ts');
+  const first={method:'POST',redirect:'error' as const,cache:'no-store' as const,signal:AbortSignal.timeout(1000),
+    headers:{accept:'application/json','content-type':'application/x-www-form-urlencoded'},
+    body:new URLSearchParams({client_id:'fixture-app',client_secret:'fixture-secret',token:'fixture-token'}).toString()};
+  for(const [u,init] of [
+    ['https://api.linkedin.com/rest/posts',first],
+    [introspection,{...first,redirect:'follow' as const}],
+    [introspection,{...first,headers:{...first.headers,cookie:'private'}}],
+    [introspection,{...first,body:first.body+'&token=other'}]
+  ] as const){
+    let calls=0;
+    const send=createAssetPilotRequestPolicy(async()=>{calls++;throw Error('must not exchange');});
+    await assert.rejects(send(u,init));await assert.rejects(send(introspection,first));
+    assert.equal(calls,0);
+  }
+  for(const status of [302,429,503]){
+    let calls=0;
+    const send=createAssetPilotRequestPolicy(async()=>{calls++;return {status,contentType:null,body:Buffer.alloc(0)};});
+    assert.equal((await send(introspection,first)).status,status);
+    await assert.rejects(send(introspection,first));
+    assert.equal(calls,1);
+  }
+  let calls=0;
+  const send=createAssetPilotRequestPolicy(async()=>{calls++;throw Error('synthetic socket loss');});
+  await assert.rejects(send(introspection,first));await assert.rejects(send(introspection,first));
+  assert.equal(calls,1);
+});
