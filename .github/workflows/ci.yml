@@ -54,6 +54,12 @@ jobs:
             node --experimental-strip-types --test test/owner-image-browser.integration.mjs
           done
           echo BROWSER_THREE_CONSECUTIVE_CERTIFICATIONS_OK
+      - name: Actual asset-only HTTPS loopback transport (no provider network)
+        env:
+          SMM_IMAGE_ASSET_TLS_LAB: '1'
+        run: |
+          node --check test/image-asset-https.integration.mjs
+          node --experimental-strip-types --test test/image-asset-https.integration.mjs
       - name: Real isolated MongoDB integration
         env:
           SMM_MONGO_INTEGRATION: '1'
@@ -81,6 +87,7 @@ jobs:
           candidate="$work/node-v24.23.0-linux-x64/bin/node"
           test "$("$candidate" --version)" = v24.23.0
           "$candidate" --experimental-strip-types --test test/media-maintenance.test.ts test/media-runtime.test.ts test/media-oauth-sdk.integration.ts test/media-public-mode.integration.ts
+          SMM_IMAGE_ASSET_TLS_LAB=1 "$candidate" --experimental-strip-types --test test/image-asset-https.integration.mjs
           echo NODE24_LAB_COMPATIBILITY_OK_NO_INSTALL
   mongo-image-auth:
     runs-on: ubuntu-latest
