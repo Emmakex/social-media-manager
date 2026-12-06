@@ -83,7 +83,7 @@ export function createAssetPilotRequestPolicy(exchange:Exchange,now=Date.now):ty
         timeoutMs:isUpload?15000:10000});
       if(!Number.isInteger(r.status)||r.status<200||r.status>599||r.body.length>limit)
         throw Error('invalid response envelope');
-      if(r.status>=300||isUpload)closed=true;
+      if(r.status!==200||isUpload)closed=true;
       if(current===2&&r.status===200){
         // Preserve the original registration body for the caller's orphan
         // journal even when the transient upload capability is invalid.
