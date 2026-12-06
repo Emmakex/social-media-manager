@@ -36,6 +36,8 @@ jobs:
         run: bash -n scripts/ovh-preflight.sh && bash -n scripts/ovh-capacity-detail.sh && bash -n scripts/ovh-cleanup-preview.sh && bash -n scripts/private-ovh-bootstrap.sh && bash -n scripts/issuer-lab.sh && bash -n scripts/ovh-private-smoke.sh && bash -n scripts/ovh-private-services.sh && bash -n scripts/ovh-caddy-connection-preflight.sh
       - name: Validate offline realm configuration generator
         run: python3 -m unittest discover -s test -p 'test_public_realm.py'
+      - name: Verify exact owner pilot source checkout (offline Git fixtures)
+        run: python3 -I -m unittest discover -s test -p 'test_verify_image_pilot_checkout.py' -v
       - name: Verify offline private runtime staging with disposable GPG signatures
         run: python3 -I -m unittest discover -s test -p 'test_stage_private_node.py' -v
       - name: Validate literal maintenance unit generator (no installation)
