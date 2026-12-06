@@ -36,7 +36,7 @@ class Rehearsal(unittest.TestCase):
         return {"version": args.version, "binarySha256": args.binary_sha256,
                 "matchesReviewedPins": True}
 
-    def run(self, cmd, **kwargs):
+    def run_command(self, cmd, **kwargs):
         self.events.append(("run", cmd, kwargs))
         self.assertEqual(cmd[0], str(Path(self.args.directory) / "node"))
         self.assertEqual(kwargs["cwd"], Path(self.args.checkout))
@@ -47,7 +47,7 @@ class Rehearsal(unittest.TestCase):
     def rehearse(self, **changes):
         return MOD.rehearse(self.args, changes.get("source", self.source),
                             changes.get("runtime", self.runtime),
-                            changes.get("run", self.run), owner_home=self.root)
+                            changes.get("run", self.run_command), owner_home=self.root)
 
     def test_synthetic_runs_exact_suites_and_rechecks_in_clean_environment(self):
         with patch.dict(os.environ, {"NODE_OPTIONS": "--require bad.js",
@@ -78,7 +78,7 @@ class Rehearsal(unittest.TestCase):
             self.assertFalse(any(x[0] == "run" for x in self.events))
             self.events.clear()
             def fail(cmd, **kwargs):
-                self.run(cmd, **kwargs)
+                self.run_command(cmd, **kwargs)
                 if "--test" in cmd:
                     raise subprocess.CalledProcessError(1, cmd)
                 return subprocess.CompletedProcess(cmd, 0, stdout=(self.args.version+"\n").encode())
