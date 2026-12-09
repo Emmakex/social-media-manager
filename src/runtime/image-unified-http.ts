@@ -2,6 +2,7 @@
 // Dedicated loopback HTTP transport. TLS termination and trusted ingress are
 // deployment prerequisites; no public binding, DNS or proxy registration here.
 import { createServer,type IncomingMessage,type ServerResponse } from 'node:http';
+import type { createMultimediaIssuerRelay } from './image-unified-issuer-relay.ts';
 import { StreamableHTTPServerTransport } from '@modelcontextprotocol/sdk/server/streamableHttp.js';
 import type { createUnifiedImageComposition } from '../service/image-unified-composition.ts';
 import { IMAGE_UNIFIED_HOST,IMAGE_UNIFIED_RESOURCE,IMAGE_UNIFIED_METADATA,selectUnifiedImageRoute } from './image-unified-routing.ts';
@@ -20,7 +21,7 @@ async function readBody(req:IncomingMessage,max:number){
   if(length!==undefined&&total!==Number(length))throw Error('body length mismatch');
   return new TextDecoder('utf-8',{fatal:true}).decode(Buffer.concat(chunks));
 }
-export async function startUnifiedImageHttp(boundary:Boundary,port=0){
+export async function startUnifiedImageHttp(boundary:Boundary,port=0,issuerRelay?:ReturnType<typeof createMultimediaIssuerRelay>){
   if(!Number.isInteger(port)||port<0||port>65535||
     boundary.metadataUrl!=='https://'+IMAGE_UNIFIED_HOST+IMAGE_UNIFIED_METADATA||
     boundary.metadata().resource!==IMAGE_UNIFIED_RESOURCE)throw Error('invalid multimedia HTTP configuration');
@@ -36,7 +37,7 @@ export async function startUnifiedImageHttp(boundary:Boundary,port=0){
       }
       if(req.headers['transfer-encoding']!==undefined){reply(res,400,{error:'Invalid headers'});return;}
       const method=req.method??'',url=req.url??'',route=selectUnifiedImageRoute(method,url);
-      if(!route){reply(res,404,{error:'Not found'});return;}
+      if(!route){if(issuerRelay&&await issuerRelay.handle(req,res))return;reply(res,404,{error:'Not found'});return;}
       if(route==='owner'){
         if(req.headers.authorization!==undefined||req.headers['mcp-session-id']!==undefined){reply(res,400,{error:'Invalid owner request'});return;}
         let body:string;try{body=await readBody(req,4096);}catch{if(active())reply(res,400,{error:'Invalid owner request'});return;}

@@ -7,6 +7,7 @@ import { readUnifiedImageConfig,createUnifiedImageIntrospector,IMAGE_UNIFIED_HTT
 import { connectUnifiedImageMongo } from '../storage/image-unified-mongo.ts';
 import { createUnifiedImageComposition } from '../service/image-unified-composition.ts';
 import { startUnifiedImageHttp } from './image-unified-http.ts';
+import { createMultimediaIssuerRelay } from './image-unified-issuer-relay.ts';
 import { OwnerSessions,verifyOwnerPassword } from './owner-session.ts';
 export async function startUnifiedImageService(directory:string){
   const {cfg,ca}=await readUnifiedImageConfig(directory);
@@ -19,7 +20,7 @@ export async function startUnifiedImageService(directory:string){
       oauthConfig:{resource:cfg.resource,issuer:cfg.issuer,clientId:cfg.clientId},
       oauthDependencies:{introspect:createUnifiedImageIntrospector(cfg,ca),
         resolveBinding:async(i,s)=>i===cfg.issuer&&s===cfg.subject?{actorId:'smm-owner',workspaceId:'smm-owner-workspace',enabled:true}:null}});
-    const http=await startUnifiedImageHttp(composition,IMAGE_UNIFIED_HTTP_PORT);
+    const http=await startUnifiedImageHttp(composition,IMAGE_UNIFIED_HTTP_PORT,createMultimediaIssuerRelay(cfg.callback,ca));
     return Object.freeze({port:http.port,close:async()=>{try{await http.close();}finally{try{await composition?.close();}finally{await database.close();}}}});
   }catch{try{await composition?.close();}finally{await database.close();}throw Error('multimedia service startup denied');}
 }
