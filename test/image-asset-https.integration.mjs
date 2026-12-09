@@ -21,8 +21,6 @@ const credentials={clientId:'tls-fixture-app',clientSecret:'tls-fixture-secret',
 const member={subject:'TLS_FIXTURE_MEMBER',displayName:'TLS Fixture Owner',expiresAt:now/1000+3600,scopes:linkedInScopes};
 const claims={active:true,auth_type:'3L',client_id:credentials.clientId,expires_at:member.expiresAt,scope:linkedInScopes.join(',')};
 const image='urn:li:image:TLS_FIXTURE_IMAGE';
-const uploadPath='/dms-uploads/TLS_FIXTURE_IMAGE/uploaded-image/0?sync=0&ut=synthetic-fixture';
-const uploadUrl='https://www.linkedin.com'+uploadPath;
 const intro='https://www.linkedin.com/oauth/v2/introspectToken';
 
 async function cert(root,name,san){
@@ -52,6 +50,9 @@ function json(res,value,status=200){
   res.writeHead(status,{'content-type':'application/json','content-length':String(body.length)});res.end(body);
 }
 async function fixture(root,name,tls,scenario){
+  const artifact=scenario==='feedshare-success'?'feedshare-uploadedImage':'uploaded-image';
+  const uploadPath='/dms-uploads/TLS_FIXTURE_IMAGE/'+artifact+'/0?sync=0&ut=synthetic-fixture';
+  const uploadUrl='https://www.linkedin.com'+uploadPath;
   const home=join(root,name);await mkdir(home,{mode:0o700});
   await mkdir(join(home,'.smm-linkedin-image-pilot'),{mode:0o700});
   await saveOwnerEnrollment(join(home,'.smm-linkedin-personal'),credentials,member);
@@ -143,6 +144,7 @@ test('real loopback HTTPS asset-only pipeline: single connection per request and
     const complete=['introspect','userinfo','initialize','introspect','userinfo','upload'];
     const cases=[
       ['success','uploaded-unverified',image,complete],
+      ['feedshare-success','uploaded-unverified',image,complete],
       ['redirect','unknown',null,['introspect']],
       ['oversized-header','unknown',null,['introspect']],
       ['oversized-stream','unknown',null,['introspect']],

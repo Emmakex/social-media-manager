@@ -48,7 +48,7 @@ test('asynchronous registration rejects hostile or legacy URLs, mismatched IDs a
     uploadUrl.replace('www.linkedin.com','www.linkedin.com@evil.example'),
     uploadUrl.replace('www.linkedin.com','www.linkedin.com:444'),
     uploadUrl.replace('www.linkedin.com','api.linkedin.com'),
-    uploadUrl.replace('CI_IMAGE_1','OTHER'),uploadUrl.replace('uploaded-image','feedshare-uploadedImage'),
+    uploadUrl.replace('CI_IMAGE_1','OTHER'),uploadUrl.replace('uploaded-image','other-uploadedImage'),
     uploadUrl.replace('sync=0','sync=1'),uploadUrl+'&sync=0',uploadUrl+'#fragment',
     uploadUrl.replace('/0?','/0/../0?'),uploadUrl.replace('/uploaded-image/','/%75ploaded-image/')
   ])assert.throws(()=>parseRestImageInitialization({value:{...registration().value,uploadUrl:url}},now));
@@ -143,7 +143,7 @@ test('asynchronous upload response can never establish availability or publicati
   assert.equal(classifyRestImageUploadObservation(201,true).state,'unknown');
 });
 
-test('capability diagnostics contain only fixed categories; URL acceptance is unchanged',()=>{
+test('capability diagnostics contain only fixed categories for rejected URLs',()=>{
   const base=registration().value;
   const cases=[
     [{...base,uploadUrl:'not a URL'},'CAPABILITY_URL_INVALID'],
@@ -159,4 +159,28 @@ test('capability diagnostics contain only fixed categories; URL acceptance is un
       e=>e instanceof ImageCapabilityError&&e.code===code&&e.message===code);
   }
   assert.deepEqual(parseRestImageInitialization(registration(),now),base);
+});
+
+test('feedshare image capability accepts only the exact returned HTTPS URL bound to the same image',()=>{
+  const base=registration().value;
+  const alternate=uploadUrl.replace('/uploaded-image/','/feedshare-uploadedImage/');
+  assert.deepEqual(parseRestImageInitialization({value:{...base,uploadUrl:alternate}},now),
+    {...base,uploadUrl:alternate});
+  const prepared=prepareRestImageUploadCandidate({...init(),initialization:{
+    planId:plan.planId,hash,accountId,imageSha256:plan.image.sha256,version:REST_IMAGE_CONTRACT_VERSION,
+    observedAt:now-1000,body:{value:{...base,uploadUrl:alternate}}
+  }},now);
+  assert.equal(prepared.url,alternate);
+  assert.deepEqual(prepared.body,bytes);
+  for(const candidate of [
+    alternate.replace('CI_IMAGE_1','OTHER'),
+    alternate.replace('/0?','/1?'),
+    alternate.replace('feedshare-uploadedImage','feedshare-uploadedVideo'),
+    alternate.replace('feedshare-uploadedImage','Feedshare-uploadedImage'),
+    alternate.replace('feedshare-uploadedImage','%66eedshare-uploadedImage'),
+    alternate.replace('www.linkedin.com','evil.example'),
+    alternate.replace('https:','http:'),
+    alternate.replace('sync=0','sync=1'),alternate+'&sync=0',
+    alternate+'#fragment',alternate.replace('/0?','/0/../0?')
+  ])assert.throws(()=>parseRestImageInitialization({value:{...base,uploadUrl:candidate}},now));
 });

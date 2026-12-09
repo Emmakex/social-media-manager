@@ -65,7 +65,13 @@ export function parseRestImageInitialization(raw:unknown,now:number){
   if(url.origin!=='https://www.linkedin.com'||url.username||url.password)
     throw new ImageCapabilityError('CAPABILITY_ORIGIN_DENIED');
   if(url.href!==v.uploadUrl)throw new ImageCapabilityError('CAPABILITY_URL_NONCANONICAL');
-  if(url.pathname!=='/dms-uploads/'+id+'/uploaded-image/0')
+  // Explicit compatibility candidate: both documented image artifact names.
+  // Never rewrite the returned capability or permit arbitrary path segments.
+  const allowedPaths=[
+    '/dms-uploads/'+id+'/uploaded-image/0',
+    '/dms-uploads/'+id+'/feedshare-uploadedImage/0'
+  ];
+  if(!allowedPaths.includes(url.pathname))
     throw new ImageCapabilityError('CAPABILITY_PATH_DENIED');
   if(!url.search||url.searchParams.getAll('sync').length!==1||url.searchParams.get('sync')!=='0')
     throw new ImageCapabilityError('CAPABILITY_SYNC_DENIED');
