@@ -46,7 +46,7 @@ async function main(){
       finally{rl.close();}
     },createAssetPilotHttpsTransport);
   console.log(JSON.stringify({state:receipt.state,stage:receipt.stage,
-    imageIdKnown:receipt.image!==null,journalConfirmed:receipt.journalConfirmed,
+    imageIdKnown:receipt.image!==null,journalConfirmed:receipt.journalConfirmed,diagnostic:receipt.diagnostic,
     reconciliationRequired:receipt.reconciliationRequired,retryAllowed:false,
     readinessVerified:false,publicationEnabled:false},null,2));
   if(!receipt.journalConfirmed&&receipt.image!==null){

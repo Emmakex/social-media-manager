@@ -6,7 +6,7 @@ import { createHash } from 'node:crypto';
 import { parseImagePlan,imagePlanHash } from '../src/core/linkedin-image-plan.ts';
 import { REST_IMAGE_CONTRACT_VERSION,prepareRestImageInitializeCandidate,parseRestImageInitialization,
   prepareRestImageUploadCandidate,classifyRestImageUploadObservation,
-  classifyRestImageAvailability,prepareRestImagePostCandidate,classifyRestImagePostObservation } from '../src/providers/linkedin-rest-image-contract.ts';
+  classifyRestImageAvailability,prepareRestImagePostCandidate,classifyRestImagePostObservation,ImageCapabilityError } from '../src/providers/linkedin-rest-image-contract.ts';
 
 const now=1700000000000;
 const identity={subject:'CI_SIMULATION',clientId:'synthetic-fixture'};
@@ -141,4 +141,22 @@ test('asynchronous upload response can never establish availability or publicati
     assert.deepEqual(r,{state:'unknown',readinessVerified:false,publicationEnabled:false,reconciliationRequired:true});
   }
   assert.equal(classifyRestImageUploadObservation(201,true).state,'unknown');
+});
+
+test('capability diagnostics contain only fixed categories; URL acceptance is unchanged',()=>{
+  const base=registration().value;
+  const cases=[
+    [{...base,uploadUrl:'not a URL'},'CAPABILITY_URL_INVALID'],
+    [{...base,uploadUrlExpiresAt:'1700000060000'},'CAPABILITY_EXPIRY_INVALID'],
+    [{...base,uploadUrlExpiresAt:now},'CAPABILITY_EXPIRED'],
+    [{...base,uploadUrl:uploadUrl.replace('www.linkedin.com','evil.example')},'CAPABILITY_ORIGIN_DENIED'],
+    [{...base,uploadUrl:uploadUrl.replace('www.linkedin.com','WWW.LINKEDIN.COM')},'CAPABILITY_URL_NONCANONICAL'],
+    [{...base,uploadUrl:uploadUrl.replace('CI_IMAGE_1','OTHER')},'CAPABILITY_PATH_DENIED'],
+    [{...base,uploadUrl:uploadUrl.replace('sync=0','sync=1')},'CAPABILITY_SYNC_DENIED']
+  ] as const;
+  for(const [value,code] of cases){
+    assert.throws(()=>parseRestImageInitialization({value},now),
+      e=>e instanceof ImageCapabilityError&&e.code===code&&e.message===code);
+  }
+  assert.deepEqual(parseRestImageInitialization(registration(),now),base);
 });

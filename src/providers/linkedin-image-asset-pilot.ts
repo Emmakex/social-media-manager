@@ -8,7 +8,7 @@ import { join,isAbsolute,resolve } from 'node:path';
 import { readOwnerEnrollment,reverifyOwnerEnrollment } from './linkedin-enrollment-reader.ts';
 import { parseImagePlan,imagePlanHash } from '../core/linkedin-image-plan.ts';
 import { REST_IMAGE_CONTRACT_VERSION,prepareRestImageInitializeCandidate,prepareRestImageUploadCandidate,
-  classifyRestImageUploadObservation } from './linkedin-rest-image-contract.ts';
+  classifyRestImageUploadObservation,ImageCapabilityError,type ImageCapabilityDiagnostic } from './linkedin-rest-image-contract.ts';
 import { createAssetPilotBinding,claimAssetPilot } from '../storage/image-asset-pilot-journal.ts';
 
 // Deterministically generated 256x256 RGB checkerboard; fully decoded during
@@ -24,6 +24,11 @@ const introspection='https://www.linkedin.com/oauth/v2/introspectToken';
 const userinfo='https://api.linkedin.com/v2/userinfo';
 const rejected=[400,401,403,404,413,415,422];
 type State='uploaded-unverified'|'failed'|'unknown';
+type Diagnostic=ImageCapabilityDiagnostic|'INITIAL_IDENTITY'|'INITIAL_TIME'|'INITIAL_JOURNAL'|
+  'REGISTRATION_REQUEST'|'REGISTRATION_REJECTED'|'REGISTRATION_UNCONFIRMED'|'REGISTRATION_RESPONSE'|
+  'REGISTERED_JOURNAL'|'POST_REGISTER_TIME'|'FIRST_UPLOAD_VALIDATION'|'SECOND_IDENTITY'|
+  'POST_IDENTITY_TIME'|'FINAL_UPLOAD_VALIDATION'|'UPLOAD_JOURNAL'|'FINAL_UPLOAD_TIME'|
+  'UPLOAD_REQUEST'|'UPLOAD_REJECTED'|'UPLOAD_UNCONFIRMED'|'UPLOAD_ACCEPTED_UNVERIFIED'|'OUTCOME_JOURNAL';
 type Enrollment=Awaited<ReturnType<typeof readOwnerEnrollment>>;
 function fresh(expiresAt:number,now:number){
   if(!Number.isSafeInteger(now)||now<=0||!Number.isSafeInteger(expiresAt)||expiresAt<=now||expiresAt-now>900000)
@@ -107,46 +112,66 @@ export async function runLinkedInAssetPilotCandidate(input:{
   const init=prepareRestImageInitializeCandidate(base,now());
   const journal=await claimAssetPilot(dir,binding,confirmedHash,now());
   let knownImage:string|null=null;
+  let diagnostic:Diagnostic='INITIAL_TIME';
   async function execute():Promise<State>{
     liveTime(e,expiresAt,now());
+    diagnostic='INITIAL_IDENTITY';
     await verify(vault,e,send,now);
+    diagnostic='INITIAL_TIME';
     liveTime(e,expiresAt,now());
+    diagnostic='INITIAL_JOURNAL';
     await journal.initializing(now());
+    diagnostic='INITIAL_TIME';
     liveTime(e,expiresAt,now());
+    diagnostic='REGISTRATION_REQUEST';
     const r=await send(init.url,{method:'POST',headers:{...init.headers,authorization:'Bearer '+e.credentials.accessToken,
       accept:'application/json'},body:init.body,redirect:'error',cache:'no-store',signal:AbortSignal.timeout(10000)});
     if(r.redirected||r.status!==200){
       await r.body?.cancel().catch(()=>{});
-      return !r.redirected&&rejected.includes(r.status)?'failed':'unknown';
+      const denied=!r.redirected&&rejected.includes(r.status);
+      diagnostic=denied?'REGISTRATION_REJECTED':'REGISTRATION_UNCONFIRMED';
+      return denied?'failed':'unknown';
     }
+    diagnostic='REGISTRATION_RESPONSE';
     const observation=await boundedJson(r);
     const image=imageFrom(observation);if(!image)return 'unknown';
     knownImage=image;
     const observedAt=now();
     // Persist returned ID even if the request crossed the expiry boundary.
     // It is evidence of a possible orphan, not new authority to upload.
+    diagnostic='REGISTERED_JOURNAL';
     await journal.registered(image,observedAt);
+    diagnostic='POST_REGISTER_TIME';
     liveTime(e,expiresAt,now());
     // Validate destination before doing any further identity calls.
+    diagnostic='FIRST_UPLOAD_VALIDATION';
     prepareRestImageUploadCandidate({...base,initialization:{planId:plan.planId,hash:approvedHash,
       accountId:e.accountId,imageSha256:ASSET_PILOT_FIXTURE_SHA256,version:REST_IMAGE_CONTRACT_VERSION,
       observedAt,body:observation}},now());
+    diagnostic='SECOND_IDENTITY';
     await verify(vault,e,send,now);
+    diagnostic='POST_IDENTITY_TIME';
     liveTime(e,expiresAt,now());
+    diagnostic='FINAL_UPLOAD_VALIDATION';
     const put=prepareRestImageUploadCandidate({...base,initialization:{planId:plan.planId,hash:approvedHash,
       accountId:e.accountId,imageSha256:ASSET_PILOT_FIXTURE_SHA256,version:REST_IMAGE_CONTRACT_VERSION,
       observedAt,body:observation}},now());
+    diagnostic='UPLOAD_JOURNAL';
     await journal.uploading(now());
+    diagnostic='FINAL_UPLOAD_TIME';
     liveTime(e,expiresAt,now());
     if(put.uploadUrlExpiresAt<=now()||put.image!==image)throw Error('upload capability expired');
+    diagnostic='UPLOAD_REQUEST';
     const u=await send(put.url,{method:'PUT',headers:{...put.headers,authorization:'Bearer '+e.credentials.accessToken},
       body:new Uint8Array(put.body),redirect:'error',cache:'no-store',signal:AbortSignal.timeout(15000)});
     await u.body?.cancel().catch(()=>{});
-    return classifyRestImageUploadObservation(u.status,u.redirected).state as State;
+    const observed=classifyRestImageUploadObservation(u.status,u.redirected).state as State;
+    diagnostic=observed==='uploaded-unverified'?'UPLOAD_ACCEPTED_UNVERIFIED':observed==='failed'?'UPLOAD_REJECTED':'UPLOAD_UNCONFIRMED';
+    return observed;
   }
   let state:State;
-  try{state=await execute();}catch{state='unknown';}
-  try{return Object.freeze({...await journal.finish(state,now()),journalConfirmed:true as const});}
+  try{state=await execute();}catch(e){state='unknown';if(e instanceof ImageCapabilityError)diagnostic=e.code;}
+  try{return Object.freeze({...await journal.finish(state,now()),journalConfirmed:true as const,diagnostic});}
   catch{return Object.freeze({hash:binding.hash,stage:'unknown' as const,image:knownImage,state:'unknown' as const,
-    readinessVerified:false,publicationEnabled:false,reconciliationRequired:true,retryAllowed:false,journalConfirmed:false as const});}
+    readinessVerified:false,publicationEnabled:false,reconciliationRequired:true,retryAllowed:false,diagnostic:'OUTCOME_JOURNAL' as const,journalConfirmed:false as const});}
 }

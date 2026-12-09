@@ -44,18 +44,31 @@ export function prepareRestImageInitializeCandidate(input:{plan:ImagePlan;approv
 // Parse the documented asynchronous initializeUpload response. Restrict to the
 // reviewed URL shape; never infer or convert an asset ID from the legacy API.
 // A parsed destination is not permission to transmit any bytes.
+export type ImageCapabilityDiagnostic='CAPABILITY_URL_INVALID'|'CAPABILITY_EXPIRY_INVALID'|
+  'CAPABILITY_EXPIRED'|'CAPABILITY_ORIGIN_DENIED'|'CAPABILITY_URL_NONCANONICAL'|
+  'CAPABILITY_PATH_DENIED'|'CAPABILITY_SYNC_DENIED';
+export class ImageCapabilityError extends Error{
+  readonly code:ImageCapabilityDiagnostic;
+  constructor(code:ImageCapabilityDiagnostic){super(code);this.code=code;}
+}
 export function parseRestImageInitialization(raw:unknown,now:number){
   clock(now);
   const v=object(object(raw).value);
   const image=imageUrn(v.image),id=imageId.exec(image)![1];
-  if(typeof v.uploadUrl!=='string'||v.uploadUrl.length>4096||/[\x00-\x20\x7f\\#]/.test(v.uploadUrl)||
-    typeof v.uploadUrlExpiresAt!=='number'||!Number.isSafeInteger(v.uploadUrlExpiresAt)||v.uploadUrlExpiresAt<=now)
-    throw Error('invalid image upload capability');
-  const url=new URL(v.uploadUrl);
-  if(url.origin!=='https://www.linkedin.com'||url.username||url.password||url.href!==v.uploadUrl||
-    url.pathname!=='/dms-uploads/'+id+'/uploaded-image/0'||!url.search||
-    url.searchParams.getAll('sync').length!==1||url.searchParams.get('sync')!=='0')
-    throw Error('unexpected Images API destination');
+  if(typeof v.uploadUrl!=='string'||v.uploadUrl.length>4096||/[\x00-\x20\x7f\\#]/.test(v.uploadUrl))
+    throw new ImageCapabilityError('CAPABILITY_URL_INVALID');
+  if(typeof v.uploadUrlExpiresAt!=='number'||!Number.isSafeInteger(v.uploadUrlExpiresAt))
+    throw new ImageCapabilityError('CAPABILITY_EXPIRY_INVALID');
+  if(v.uploadUrlExpiresAt<=now)throw new ImageCapabilityError('CAPABILITY_EXPIRED');
+  let url:URL;
+  try{url=new URL(v.uploadUrl);}catch{throw new ImageCapabilityError('CAPABILITY_URL_INVALID');}
+  if(url.origin!=='https://www.linkedin.com'||url.username||url.password)
+    throw new ImageCapabilityError('CAPABILITY_ORIGIN_DENIED');
+  if(url.href!==v.uploadUrl)throw new ImageCapabilityError('CAPABILITY_URL_NONCANONICAL');
+  if(url.pathname!=='/dms-uploads/'+id+'/uploaded-image/0')
+    throw new ImageCapabilityError('CAPABILITY_PATH_DENIED');
+  if(!url.search||url.searchParams.getAll('sync').length!==1||url.searchParams.get('sync')!=='0')
+    throw new ImageCapabilityError('CAPABILITY_SYNC_DENIED');
   return Object.freeze({image,uploadUrl:v.uploadUrl,uploadUrlExpiresAt:v.uploadUrlExpiresAt});
 }
 // Pure request preparation for the documented image PUT. The initializer

@@ -109,6 +109,16 @@ test('asset transport candidate stops on failed registration, unsafe capability,
     assert.equal(r.state,state,scenario);assert.equal(r.image,id,scenario);
     assert.equal(r.journalConfirmed,true,scenario);assert.equal(t.calls.length,count,scenario);
     assert.equal(r.publicationEnabled,false);assert.equal(r.readinessVerified,false);assert.equal(r.retryAllowed,false);
+    const expected={
+      'register-denied':'REGISTRATION_REJECTED','register-timeout':'REGISTRATION_REQUEST',
+      oversized:'REGISTRATION_RESPONSE','bad-json':'REGISTRATION_RESPONSE',
+      'bad-destination':'CAPABILITY_ORIGIN_DENIED','late-registration':'POST_REGISTER_TIME',
+      'revoked-before-upload':'SECOND_IDENTITY','upload-timeout':'UPLOAD_REQUEST',
+      'upload-denied':'UPLOAD_REJECTED','upload-202':'UPLOAD_UNCONFIRMED'
+    } as const;
+    assert.equal(r.diagnostic,expected[scenario],scenario);
+    for(const secret of [...Object.values(credentials),url,image])
+      assert.ok(!r.diagnostic.includes(secret));
     assert.equal((await inspectAssetPilotJournal(dir)).image,id,scenario);
     if(count<6)assert.ok(!t.calls.includes('upload'));
   });
