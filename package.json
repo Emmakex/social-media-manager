@@ -14,10 +14,10 @@
     "typecheck": "tsc --noEmit"
   },
   "devDependencies": {
-    "mongodb": "6.21.0",
-    "typescript": "5.9.3",
-    "@types/node": "22.15.3",
     "@modelcontextprotocol/sdk": "1.32.2",
+    "@types/node": "22.15.3",
+    "mongodb": "7.10.0",
+    "typescript": "5.9.3",
     "zod": "4.6.7"
   }
 }
