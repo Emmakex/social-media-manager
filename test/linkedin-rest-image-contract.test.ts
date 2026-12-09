@@ -227,6 +227,6 @@ test('issued capability lab parser keeps opaque provider path and exact query wh
     alternative.replace('/region/','/a;b/'),alternative.replace('/region/','/a%00b/'),
     alternative+'&sync=1',alternative+'&sync=0&sync=0',alternative+'&x=%0d',
     alternative+'&x=%zz',alternative+'#fragment',alternative.split('?')[0]
-  ])assert.throws(()=>parseProviderIssuedImageCapability({value:{...base,uploadUrl:candidate}},now),undefined,candidate);
+  ])assert.throws(()=>parseProviderIssuedImageCapability({value:{...base,uploadUrl:candidate}},now),ImageCapabilityError,'unsafe capability must be rejected');
   assert.throws(()=>parseProviderIssuedImageCapability(observation,base.uploadUrlExpiresAt));
 });
