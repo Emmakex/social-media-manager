@@ -5,6 +5,7 @@ import type { OwnerSessions } from './owner-session.ts';
 import type { createOwnerImageExecutionAuthority } from '../service/owner-image-execution-authority.ts';
 type Authority=ReturnType<typeof createOwnerImageExecutionAuthority>;
 import type { Context } from '../service/publication-service.ts';
+import { IMAGE_UNIFIED_ORIGIN } from './image-unified-routing.ts';
 const origin='https://social.kairoseth.com';
 const cookieName='__Host-smm-image-execution-owner';
 const context:Context=Object.freeze({actorId:'smm-owner',workspaceId:'smm-owner-workspace',channel:'owner-ui'});
@@ -39,9 +40,9 @@ export class OwnerImageExecutionWeb{
   #service:Pick<Authority,'review'|'authorize'>;
   #origin:string;
   constructor(sessions:OwnerSessions,service:Pick<Authority,'review'|'authorize'>,labOrigin?:string){
-    // The only alternative is an explicitly selected HTTPS loopback fixture.
+    // Alternative origins are the fixed multimedia host or explicit HTTPS loopback fixture.
     // Never derive this from Host, Origin or forwarded request headers.
-    if(labOrigin!==undefined&&(!/^https:\/\/127\.0\.0\.1:[1-9][0-9]{0,4}$/.test(labOrigin)||
+    if(labOrigin!==undefined&&labOrigin!==IMAGE_UNIFIED_ORIGIN&&(!/^https:\/\/127\.0\.0\.1:[1-9][0-9]{0,4}$/.test(labOrigin)||
       new URL(labOrigin).origin!==labOrigin))throw Error('invalid lab origin');
     this.#origin=labOrigin??origin;
     this.#sessions=sessions;this.#service=service;
