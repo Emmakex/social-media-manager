@@ -11,6 +11,9 @@ import { createAssetPilotBinding,claimAssetPilot,assetPilotDirectory,type AssetP
 import { ASSET_PILOT_FIXTURE_SHA256 } from '../src/providers/linkedin-image-asset-pilot.ts';
 import { readOwnerEnrollment } from '../src/providers/linkedin-enrollment-reader.ts';
 import { runImageReadinessCandidate,runVersionedImageReadinessCandidate,classifyReadinessError,inspectVerifiedIssuedReadiness } from '../src/providers/linkedin-image-readiness.ts';
+import { runIssuedImagePostCandidate } from '../src/providers/linkedin-issued-image-post-once.ts';
+import { issuedImagePostDraft } from '../src/providers/linkedin-issued-image-post-candidate.ts';
+import { createIssuedPostRequestPolicy } from '../src/providers/linkedin-image-asset-https.ts';
 const now=1700000000000,clock=()=>now,creds={clientId:'fixture-app',clientSecret:'fixture-secret',accessToken:'fixture-token'};
 const member={subject:'fixture-member',displayName:'Fixture Owner',expiresAt:now/1000+3600,scopes:linkedInScopes};
 const image='urn:li:image:READINESS_FIXTURE',owner='urn:li:person:'+member.subject;
@@ -108,4 +111,45 @@ test('versioned readiness requires exact prior 400, consumes one new claim and e
   assert.equal(classifyReadinessError(429,null),'GET_RATE_LIMITED');
   assert.equal(classifyReadinessError(503,null),'GET_PROVIDER_ERROR');
   assert.equal(classifyReadinessError(400,{message:'LinkedIn-Version is required'}),'GET_VERSION_RELATED_ERROR');
+});
+
+test('issued image post requires retained success, exact approval and fresh availability; one durable claim only',async()=>{
+  for(const scenario of ['accepted','denied','missing-id','socket','pending','wrong-owner','cancel','missing-readiness'] as const)await fixture(async(root,parent)=>{
+    const pins={root,sourceCommit:'5571081a41cf8eb75cdf1db87c51fddf00d270c0',runtimeSha256:'33a44002e9325102d5c6b62ded489d780fa5de598991538bc3c83187718ce48f'};
+    const claims={active:true,auth_type:'3L',client_id:creds.clientId,expires_at:member.expiresAt,scope:linkedInScopes.join(',')};
+    const identity={sub:member.subject,name:member.displayName},available={id:image,owner,status:'AVAILABLE'};
+    const prior=(status:number)=>{let n=0;return ()=>async()=>{n++;return n===1?Response.json(claims):n===2?Response.json(identity):status===200?Response.json(available):new Response(null,{status});};};
+    await runImageReadinessCandidate(pins,async x=>x.confirmation,prior(400),clock);
+    if(scenario!=='missing-readiness')await runVersionedImageReadinessCandidate({...pins,sourceCommit:'feb69c50a891abd6da83d76cfd61c67e43a7b60a'},async x=>x.confirmation,prior(200),clock);
+    const previous=(await readdir(parent)).sort();
+    const snapshot=async()=>Promise.all(previous.map(async name=>Promise.all((await readdir(join(parent,name))).sort().map(n=>readFile(join(parent,name,n))))));
+    const before=await snapshot(),calls:string[]=[];
+    const postInput={...pins,sourceCommit:'c'.repeat(40)};
+    const run=()=>runIssuedImagePostCandidate(postInput,async x=>{
+      assert.equal(x.commentary,issuedImagePostDraft.commentary);assert.equal(x.altText,issuedImagePostDraft.altText);assert.equal(x.visibility,'PUBLIC');
+      return scenario==='cancel'?'':x.confirmation;
+    },target=>createIssuedPostRequestPolicy(target,async r=>{
+      calls.push(r.method+' '+r.url);
+      const reply=(status:number,body:unknown,restliId?:string)=>({status,body:Buffer.from(JSON.stringify(body)),contentType:'application/json',restliId});
+      if(calls.length===1)return reply(200,claims);
+      if(calls.length===2)return reply(200,identity);
+      if(calls.length===3)return reply(200,{...available,status:scenario==='pending'?'PROCESSING':'AVAILABLE',owner:scenario==='wrong-owner'?'urn:li:person:OTHER':owner,downloadUrl:'https://example.invalid/private-secret'});
+      assert.equal(r.url,'https://api.linkedin.com/rest/posts');assert.equal(r.method,'POST');assert.equal(r.headers['linkedin-version'],'202610');
+      const payload=JSON.parse(r.body.toString());assert.equal(payload.author,owner);assert.equal(payload.commentary,issuedImagePostDraft.commentary);
+      assert.deepEqual(payload.content,{media:{id:image,altText:issuedImagePostDraft.altText}});
+      if(scenario==='socket')throw Error('private failure');
+      if(scenario==='denied')return reply(403,{message:'private-secret'});
+      return reply(201,{},scenario==='missing-id'?undefined:'urn:li:share:123');
+    },clock),clock);
+    if(scenario==='cancel'||scenario==='missing-readiness'){await assert.rejects(run());assert.equal(calls.length,0);return;}
+    const r=await run();
+    assert.equal(r.state,scenario==='accepted'?'accepted':scenario==='denied'?'failed':scenario==='pending'||scenario==='wrong-owner'?'not-posted':'unknown');
+    assert.equal(r.verified,false);assert.equal(r.retryAllowed,false);assert.equal(r.publicationEnabled,false);
+    assert.equal(calls.length,scenario==='pending'||scenario==='wrong-owner'?3:4);
+    assert.equal(r.providerIdKnown,scenario==='accepted');assert.ok(!JSON.stringify(r).includes('urn:li:share:123'));
+    const dir=join(parent,'image-post-01');
+    for(const n of await readdir(dir)){const data=await readFile(join(dir,n),'utf8');for(const secret of [image,owner,creds.accessToken,creds.clientSecret,'private-secret'])assert.ok(!data.includes(secret));}
+    assert.deepEqual(await snapshot(),before);
+    await assert.rejects(run());assert.equal(calls.length,scenario==='pending'||scenario==='wrong-owner'?3:4);
+  });
 });

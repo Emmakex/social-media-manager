@@ -5,7 +5,7 @@ import { request as httpsRequest } from 'node:https';
 import { createHash } from 'node:crypto';
 import { hostname, networkInterfaces } from 'node:os';
 import { ASSET_PILOT_FIXTURE_SHA256 } from './linkedin-image-asset-pilot.ts';
-import { parseRestImageInitialization,parseProviderIssuedImageCapability } from './linkedin-rest-image-contract.ts';
+import { parseRestImageInitialization,parseProviderIssuedImageCapability,classifyRestImageAvailability } from './linkedin-rest-image-contract.ts';
 
 const introspection='https://www.linkedin.com/oauth/v2/introspectToken';
 const userinfo='https://api.linkedin.com/v2/userinfo';
@@ -17,7 +17,7 @@ const sequence=[
 ] as const;
 type WireRequest=Readonly<{url:string;method:'POST'|'GET'|'PUT';headers:Readonly<Record<string,string>>;
   body:Buffer;signal:AbortSignal;timeoutMs:number}>;
-type WireReply=Readonly<{status:number;contentType:string|null;body:Buffer}>;
+type WireReply=Readonly<{status:number;contentType:string|null;body:Buffer;restliId?:string|null}>;
 type Exchange=(r:WireRequest)=>Promise<WireReply>;
 
 // An injected exchange is for isolated tests only. The real exchange below
@@ -134,7 +134,10 @@ async function exchangeHttps(r:WireRequest,labCA?:Buffer):Promise<WireReply>{
         if(!res.complete||!res.statusCode||(rawLength!==undefined&&Number(rawLength)!==total)){
           reject(Error('incomplete response'));return;
         }
-        resolve({status:res.statusCode,contentType:res.headers['content-type']??null,body:Buffer.concat(parts)});
+        const ids:string[]=[];
+        for(let i=0;i<res.rawHeaders.length;i+=2)if(res.rawHeaders[i].toLowerCase()==='x-restli-id')ids.push(res.rawHeaders[i+1]);
+        const restliId=ids.length===0?null:ids.length===1&&/^urn:li:(?:share|ugcPost):[0-9]{1,30}$/.test(ids[0])?ids[0]:'invalid';
+        resolve({status:res.statusCode,contentType:res.headers['content-type']??null,body:Buffer.concat(parts),restliId});
       });
     });
     req.on('error',()=>reject(Error('HTTPS request failed')));
@@ -237,4 +240,65 @@ function createReadinessRequestPolicy(image:string,versioned:boolean):typeof fet
       return new Response(empty?null:new Uint8Array(r.body),{status:r.status,headers:r.contentType?{'content-type':r.contentType}:{}});
     }catch{closed=true;throw Error('read transport stopped');}finally{active=false;}
   };
+}
+
+// Separate closed one-shot post policy. Tests inject only a synthetic exchange;
+// the owner runtime always uses the private direct TLS exchange above.
+type PostTarget=Readonly<{image:string;subject:string;commentary:string;altText:string;expiresAt:number}>;
+export function createIssuedPostRequestPolicy(target:PostTarget,exchange:Exchange,now=Date.now):typeof fetch{
+  const {image,subject,commentary,altText,expiresAt}=target;
+  if(!/^urn:li:image:[A-Za-z0-9_-]{1,128}$/.test(image)||!/^[A-Za-z0-9_-]{1,128}$/.test(subject)||
+    !commentary.trim()||Array.from(commentary).length>3000||!altText.trim()||Array.from(altText).length>1000||
+    !Number.isSafeInteger(expiresAt)||expiresAt<=now()||expiresAt-now()>600000)throw Error('post target denied');
+  const owner='urn:li:person:'+subject;
+  const expectedBody=JSON.stringify({author:owner,commentary,visibility:'PUBLIC',
+    distribution:{feedDistribution:'MAIN_FEED',targetEntities:[],thirdPartyDistributionChannels:[]},
+    content:{media:{id:image,altText}},lifecycleState:'PUBLISHED',isReshareDisabledByAuthor:false});
+  const steps=[[introspection,'POST'],[userinfo,'GET'],['https://api.linkedin.com/rest/images/'+encodeURIComponent(image),'GET'],['https://api.linkedin.com/rest/posts','POST']] as const;
+  let index=0,active=false,closed=false,bearer='',readyAt:number|null=null;
+  return async(input,init)=>{
+    if(active||closed)throw Error('post transport unavailable');
+    active=true;
+    try{
+      const step=steps[index],current=index;
+      if(!step||input!==step[0]||init?.method!==step[1]||init.redirect!=='error'||init.cache!=='no-store'||
+        !(init.signal instanceof AbortSignal)||init.signal.aborted||now()>=expiresAt)throw Error('post sequence denied');
+      const h=new Headers(init.headers);
+      const keys=current===0?['accept','content-type']:current===1?['accept','authorization']:
+        ['accept','authorization','linkedin-version','x-restli-protocol-version',...(current===3?['content-type']:[])];
+      if([...h.keys()].length!==keys.length||keys.some(k=>!h.has(k))||h.get('accept')!=='application/json')throw Error('post headers denied');
+      let body=Buffer.alloc(0);
+      if(current===0){
+        if(h.get('content-type')!=='application/x-www-form-urlencoded'||typeof init.body!=='string'||init.body.length>16384)throw Error('introspection denied');
+        const p=new URLSearchParams(init.body);
+        if([...p.keys()].sort().join(',')!=='client_id,client_secret,token'||!p.get('client_id')||!p.get('client_secret')||
+          !/^[A-Za-z0-9._~+\/-]+=*$/.test(p.get('token')??''))throw Error('introspection fields denied');
+        bearer='Bearer '+p.get('token');body=Buffer.from(init.body);
+      }else{
+        if(!bearer||h.get('authorization')!==bearer||(current>=2&&(h.get('linkedin-version')!=='202610'||h.get('x-restli-protocol-version')!=='2.0.0')))throw Error('post token or version denied');
+        if(current===3){
+          if(readyAt===null||now()<readyAt||now()-readyAt>30000||h.get('content-type')!=='application/json'||init.body!==expectedBody)throw Error('post body or readiness denied');
+          body=Buffer.from(expectedBody);
+        }else if(init.body!=null)throw Error('unexpected GET body');
+      }
+      index++;
+      if(current===3)closed=true;
+      const r=await exchange({url:step[0],method:step[1],headers:Object.freeze(Object.fromEntries(h.entries())),body,signal:init.signal,timeoutMs:10000});
+      if(!Number.isInteger(r.status)||r.status<200||r.status>599||r.body.length>limit)throw Error('response denied');
+      if(current!==3&&r.status!==200)closed=true;
+      if(current===2&&r.status===200){
+        if(!/^application\/json(?:\s*;|$)/i.test(r.contentType??'')||
+          classifyRestImageAvailability({image,owner,status:r.status,redirected:false,body:JSON.parse(new TextDecoder('utf-8',{fatal:true}).decode(r.body))})!=='available')closed=true;
+        else readyAt=now();
+      }
+      const empty=[204,205,304].includes(r.status);
+      if(empty&&r.body.length)throw Error('invalid empty response');
+      const headers=new Headers(r.contentType?{'content-type':r.contentType}:{});
+      if(current===3&&r.restliId!=null)headers.set('x-restli-id',/^urn:li:(?:share|ugcPost):[0-9]{1,30}$/.test(r.restliId)?r.restliId:'invalid');
+      return new Response(empty?null:new Uint8Array(r.body),{status:r.status,headers});
+    }catch{closed=true;throw Error('post transport stopped');}finally{active=false;}
+  };
+}
+export function createIssuedPostHttpsTransport(target:PostTarget):typeof fetch{
+  return createIssuedPostRequestPolicy(target,exchangeHttps);
 }
