@@ -19,6 +19,9 @@ import { connectImageDraftPort,IMAGE_DRAFT_COLLECTION,IMAGE_DRAFT_TTL_INDEX,type
 import { connectImageReviewPort,IMAGE_REVIEW_COLLECTION,type ImageReviewRecord } from '../src/storage/image-review-ledger.ts';
 import { sweepMediaAssets } from '../src/runtime/media-maintenance.ts';
 import type { Context } from '../src/service/publication-service.ts';
+import { parseImagePlan,imagePlanHash } from '../src/core/linkedin-image-plan.ts';
+import { connectImageGrantPort,IMAGE_GRANT_COLLECTION,type GrantRecord } from '../src/storage/image-execution-grants.ts';
+import { connectImageExecutionPort,IMAGE_EXECUTION_COLLECTION,ImageExecutionLedger,type ImageExecutionRecord } from '../src/storage/image-execution-ledger.ts';
 
 if(process.env.SMM_MONGO_INTEGRATION!=='1')throw Error('explicit isolated Mongo integration opt-in required');
 const uri='mongodb://127.0.0.1:27017/?directConnection=true&retryWrites=false';
@@ -169,4 +172,44 @@ test('real Mongo full image review: exact binding, exclusive durable evidence, l
     await Promise.allSettled(closeServers.map(close=>close()));
     await rm(dir,{recursive:true,force:true});
   }
+}));
+
+test('real Mongo: independent execution grant, unique claim, durable readiness counter and private receipt',async()=>fixture(async(a,b,name)=>{
+  const db=a.db(name),now=Date.now(),epoch='e'.repeat(64),accountId='linkedin-personal:'+'a'.repeat(64);
+  await db.createCollection(IMAGE_GRANT_COLLECTION);await db.createCollection(IMAGE_EXECUTION_COLLECTION);
+  const grantA=await connectImageGrantPort(db.collection<GrantRecord>(IMAGE_GRANT_COLLECTION));
+  const grantB=await connectImageGrantPort(b.db(name).collection<GrantRecord>(IMAGE_GRANT_COLLECTION));
+  const collection=db.collection<ImageExecutionRecord>(IMAGE_EXECUTION_COLLECTION);
+  const ledgerA=new ImageExecutionLedger(await connectImageExecutionPort(collection));
+  const ledgerB=new ImageExecutionLedger(await connectImageExecutionPort(b.db(name).collection<ImageExecutionRecord>(IMAGE_EXECUTION_COLLECTION)));
+  const plan=parseImagePlan({schema:'linkedin-single-image-v1',workspaceId:workspace,accountId,revision:1,draftId:randomUUID(),planId:randomUUID(),
+    text:'Synthetic Mongo execution',visibility:'PUBLIC',expiresAt:now+120000,image:{assetId:randomUUID(),sha256:'b'.repeat(64),byteLength:32,mime:'image/png',width:1,height:1,altText:'Synthetic ALT'}});
+  const hash=imagePlanHash(plan),review:ImageReviewRecord={_id:plan.planId,draftId:plan.draftId,workspaceId:workspace,accountId,approvedBy:'smm-owner',
+    hash,imageSha256:plan.image.sha256,approvedAt:now-1000,expiresAt:plan.expiresAt,schema:'linkedin-image-review-v1',state:'reviewed',executionEligible:false};
+  const grant:GrantRecord={_id:plan.planId,schema:'image-execution-grant-v1',grantId:randomUUID(),epoch,approvedBy:'smm-owner',
+    workspaceId:workspace,draftId:plan.draftId,planId:plan.planId,accountId,hash,imageSha256:plan.image.sha256,version:'202610',issuedAt:now-500,expiresAt:now+60000};
+  const issued=await Promise.allSettled([grantA.insertOne(grant),grantB.insertOne(grant)]);
+  assert.equal(issued.filter(x=>x.status==='fulfilled').length,1);
+  const read=await grantB.findOne(workspace,plan.draftId,plan.planId);assert.ok(read);assert.deepEqual(read,grant);
+  const claims=await Promise.allSettled([ledgerA.claim(plan,review,read,epoch,now),ledgerB.claim(plan,review,read,epoch,now)]);
+  assert.equal(claims.filter(x=>x.status==='fulfilled').length,1);
+  const winner=claims.find(x=>x.status==='fulfilled');assert.ok(winner&&winner.status==='fulfilled');let c=winner.value;
+  const previous=c;c=await ledgerA.advance(c,{stage:'registering'},now+1);
+  await assert.rejects(ledgerB.advance(previous,{stage:'registering'},now+1));
+  c=await ledgerA.advance(c,{stage:'registered',imageUrn:'urn:li:image:FIXTURE'},now+2);
+  c=await ledgerA.advance(c,{stage:'uploading'},now+3);c=await ledgerA.advance(c,{stage:'uploaded'},now+4);
+  c=await ledgerA.advance(c,{stage:'checking'},now+5);
+  await assert.rejects(ledgerA.advance(c,{stage:'checking'},now+6));
+  c=await ledgerB.advance(c,{stage:'checking'},now+2005);assert.equal(c.readinessChecks,2);
+  c=await ledgerA.advance(c,{stage:'available'},now+2006);c=await ledgerB.advance(c,{stage:'submitting'},now+2007);
+  c=await ledgerA.advance(c,{stage:'accepted',providerId:'urn:li:share:123'},now+60001);
+  const receipt=await ledgerB.receipt(workspace,plan.draftId,plan.planId);
+  assert.equal(receipt.state,'accepted');assert.equal(receipt.verified,false);assert.equal(receipt.retryAllowed,false);
+  assert.ok(!JSON.stringify(receipt).includes('urn:li:'));
+  assert.equal(await collection.countDocuments(),1);
+  assert.equal((await collection.findOne({_id:plan.planId}))?.readinessChecks,2);
+  await assert.rejects(ledgerB.claim(plan,review,grant,epoch,now));
+  await collection.createIndex({expiresAt:1},{expireAfterSeconds:0,name:'unexpected_execution_ttl'});
+  await assert.rejects(connectImageExecutionPort(collection));
+  console.log('IMAGE_EXECUTION_MONGO_UNIQUE_CLAIM_AND_RECEIPT_OK');
 }));

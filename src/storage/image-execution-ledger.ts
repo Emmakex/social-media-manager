@@ -4,6 +4,7 @@
 // separate reviewed runtime. Never deserialize a grant from MCP arguments.
 import type { Collection,Filter } from 'mongodb';
 import { randomUUID } from 'node:crypto';
+import { MAX_IMAGE_READINESS_CHECKS,IMAGE_READINESS_INTERVAL_MS } from '../core/image-readiness-policy.ts';
 import { parseImagePlan,imagePlanHash,type ImagePlan } from '../core/linkedin-image-plan.ts';
 import type { ImageReviewRecord } from './image-review-ledger.ts';
 
@@ -27,7 +28,7 @@ export type ImageExecutionRecord=Readonly<{
   _id:string;draftId:string;workspaceId:string;accountId:string;hash:string;imageSha256:string;
   schema:'image-execution-claim-v1';version:'202610';grantId:string;epoch:string;claimId:string;
   expiresAt:number;startedAt:number;updatedAt:number;stage:ImageExecutionStage;
-  imageUrn:string|null;providerId:string|null;availableAt:number|null;
+  imageUrn:string|null;providerId:string|null;availableAt:number|null;readinessChecks:number;
 }>;
 export interface ImageExecutionPort{
   insertOne(record:ImageExecutionRecord):Promise<void>;
@@ -50,7 +51,8 @@ function checkRecord(r:ImageExecutionRecord){
     (r.imageUrn!==null&&!imageUrn(r.imageUrn))||(imageStages.has(r.stage)&&r.imageUrn===null)||
     (r.providerId!==null&&!postUrn(r.providerId))||(r.stage==='accepted')!==(r.providerId!==null)||
     (r.availableAt!==null&&(clock(r.availableAt)<r.startedAt||r.availableAt>r.updatedAt||r.imageUrn===null))||
-    (availableStages.has(r.stage)&&r.availableAt===null))throw Error('invalid execution record');
+    (availableStages.has(r.stage)&&r.availableAt===null)||!Number.isSafeInteger(r.readinessChecks)||r.readinessChecks<0||
+    r.readinessChecks>MAX_IMAGE_READINESS_CHECKS||((r.stage==='checking'||availableStages.has(r.stage))&&r.readinessChecks<1))throw Error('invalid execution record');
   return r;
 }
 export class ImageExecutionLedger{
@@ -71,7 +73,7 @@ export class ImageExecutionLedger{
     const record:ImageExecutionRecord=Object.freeze({_id:p.planId,draftId:p.draftId,workspaceId:workspace,accountId:p.accountId,
       hash,imageSha256:p.image.sha256,schema:'image-execution-claim-v1',version:IMAGE_EXECUTION_VERSION,
       grantId:grant.grantId,epoch:activeEpoch,claimId:randomUUID(),expiresAt:grant.expiresAt,startedAt:now,updatedAt:now,
-      stage:'claimed',imageUrn:null,providerId:null,availableAt:null});
+      stage:'claimed',imageUrn:null,providerId:null,availableAt:null,readinessChecks:0});
     checkRecord(record);
     // Unique per-plan _id; no upsert, lease takeover, release or replay.
     // Unknown insert result is NOT permission to proceed.
@@ -81,11 +83,13 @@ export class ImageExecutionLedger{
   async advance(previous:ImageExecutionRecord,change:Advance,now:number){
     const r=Object.freeze({...checkRecord(previous)}),q=Object.freeze({...change});clock(now);
     if(terminal.has(r.stage)||now<r.updatedAt||!knownStages.has(q.stage)||
-      (q.stage!=='failed'&&q.stage!=='unknown'&&forward[r.stage]!==q.stage))throw Error('execution transition denied');
+      (q.stage!=='failed'&&q.stage!=='unknown'&&forward[r.stage]!==q.stage&&!(r.stage==='checking'&&q.stage==='checking')))throw Error('execution transition denied');
     // Known response evidence can be recorded after expiry. No fresh
     // external operation may be started after grant expiry.
     const starting=['registering','uploading','checking','submitting'].includes(q.stage);
     if(starting&&now>=r.expiresAt)throw Error('execution expired');
+    if(q.stage==='checking'&&(r.readinessChecks>=MAX_IMAGE_READINESS_CHECKS||
+      (r.stage==='checking'&&now-r.updatedAt<IMAGE_READINESS_INTERVAL_MS)))throw Error('readiness read limit');
     if(q.stage==='registered'?!imageUrn(q.imageUrn):q.imageUrn!==undefined)throw Error('image binding denied');
     if(q.stage==='accepted'?!postUrn(q.providerId):q.providerId!==undefined)throw Error('post receipt denied');
     if(q.stage==='submitting'&&(r.availableAt===null||now-r.availableAt>30000))throw Error('fresh readiness required');
@@ -93,7 +97,7 @@ export class ImageExecutionLedger{
     // the future controller. Never infer it from a timeout or crash.
     const next:ImageExecutionRecord=Object.freeze({...r,stage:q.stage,updatedAt:now,
       imageUrn:q.stage==='registered'?q.imageUrn!:r.imageUrn,providerId:q.stage==='accepted'?q.providerId!:null,
-      availableAt:q.stage==='available'?now:r.availableAt});
+      availableAt:q.stage==='available'?now:r.availableAt,readinessChecks:r.readinessChecks+(q.stage==='checking'?1:0)});
     checkRecord(next);
     if(!await this.#port.compareAndAdvance(r,next))throw Error('execution claim unavailable');
     return next;
@@ -121,7 +125,7 @@ export async function connectImageExecutionPort(c:Collection<ImageExecutionRecor
     async compareAndAdvance(previous,next){
       // Exact record CAS. No upsert or reset; retain all immutable bindings.
       const r=await c.updateOne({...previous} as Filter<ImageExecutionRecord>,
-        {$set:{stage:next.stage,updatedAt:next.updatedAt,imageUrn:next.imageUrn,providerId:next.providerId,availableAt:next.availableAt}},
+        {$set:{stage:next.stage,updatedAt:next.updatedAt,imageUrn:next.imageUrn,providerId:next.providerId,availableAt:next.availableAt,readinessChecks:next.readinessChecks}},
         {writeConcern:{w:'majority',j:true}});
       if(!r.acknowledged)throw Error('unacknowledged execution transition');
       return r.modifiedCount===1;

@@ -8,6 +8,7 @@ import { createImageExecutionOAuthPolicy } from '../src/auth/image-execution-oau
 import { parseImageExecutionGate,readImageExecutionEpoch,IMAGE_EXECUTION_GATE } from '../src/runtime/image-execution-gate.ts';
 import { OwnerImageExecutionWeb } from '../src/runtime/owner-image-execution-web.ts';
 import { OwnerSessions } from '../src/runtime/owner-session.ts';
+import { IMAGE_REVIEW_HEADERS } from '../src/runtime/owner-image-review.ts';
 const now=1700000000000,epoch='a'.repeat(64),resource='https://execution.example.test/mcp',issuer='https://issuer.example.test/realms/execution',clientId='image-execution-fixture';
 test('execution resource checks exact client, owner, audience and scopes, rejects text and ingest tools',async()=>{
   let raw:Record<string,unknown>={active:true,iss:issuer,aud:resource,sub:'fixture',exp:now/1000+3600,client_id:clientId,scope:'social:read social:draft social:apply'};
@@ -48,7 +49,7 @@ test('execution browser route is separate from review; only same-origin explicit
   const draftId='12345678-1234-4234-8234-123456789abc',planId='22345678-1234-4234-8234-123456789abc',hash='c'.repeat(64),csrf='d'.repeat(64);
   let grants=0;
   const web=new OwnerImageExecutionWeb(sessions,{
-    async review(){return {status:200,headers:{'cache-control':'no-store'},body:'exact execution review'};},
+    async review(){return {status:200,headers:IMAGE_REVIEW_HEADERS,body:'exact execution review'};},
     async authorize(c,t,q,challenge,confirm){
       assert.equal(c.channel,'owner-ui');assert.ok(sessions.authenticated(t));assert.deepEqual(q,{draftId,planId,hash});
       assert.equal(challenge,csrf);assert.equal(confirm,'publish');grants++;

@@ -398,9 +398,12 @@ export function createApprovedImageSessionPolicy(raw:ApprovedTarget,exchange:Exc
     async availability(){return exclusive(async()=>{
       requireVerified('uploaded');
       const r=await send(sequence.checkAvailability());
-      if(r.status!==200){closed=true;return false;}
-      try{sequence.observeAvailability({status:r.status,redirected:false,body:parse(r)});return true;}
-      catch{closed=true;return false;}
+      if(r.status!==200){closed=true;return 'unknown' as const;}
+      try{
+        const result=sequence.observeAvailability({status:r.status,redirected:false,body:parse(r)});
+        if(sequence.state()==='stopped')closed=true;
+        return result.state;
+      }catch{closed=true;return 'unknown' as const;}
     });},
     async post(){return exclusive(async()=>{
       // Same freshly verified identity used for the immediately preceding GET.

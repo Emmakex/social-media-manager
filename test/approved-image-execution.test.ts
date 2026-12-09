@@ -8,12 +8,13 @@ import { createApprovedImageSessionPolicy } from '../src/providers/linkedin-imag
 import { createApprovedImageExecution } from '../src/service/approved-image-execution.ts';
 import { ImageExecutionLedger,type ImageExecutionRecord,type ImageExecutionGrant } from '../src/storage/image-execution-ledger.ts';
 import type { ImageReviewRecord } from '../src/storage/image-review-ledger.ts';
-const now=1700000000000,clock=()=>now,workspace='smm-owner-workspace',epoch='e'.repeat(64);
+const initial=1700000000000,workspace='smm-owner-workspace',epoch='e'.repeat(64);
 const credentials={clientId:'fixture-app',clientSecret:'fixture-secret',accessToken:'fixture-token'},subject='FIXTURE_OWNER';
 const accountId='linkedin-personal:'+createHash('sha256').update(JSON.stringify([credentials.clientId,subject])).digest('hex');
 const image='urn:li:image:FIXTURE',owner='urn:li:person:'+subject,url='https://www.linkedin.com/dms-uploads/opaque/path/x?sync=0&cap=fixture';
 test('general coordinator consumes one claim, sends only bound requests and stops on uncertain response or revoked authority',async()=>{
-  for(const scenario of ['accepted','pending','unknown','revoked','bad-capability','lost-claim'] as const){
+  for(const scenario of ['accepted','pending','pending-then-available','pending-revoked','unknown','revoked','bad-capability','lost-claim'] as const){
+    let now=initial,reads=0;const clock=()=>now;
     const bytes=Buffer.from('normalized image fixture');
     const plan=parseImagePlan({schema:'linkedin-single-image-v1',workspaceId:workspace,accountId,revision:1,draftId:randomUUID(),planId:randomUUID(),
       text:'Exact text',visibility:'PUBLIC',expiresAt:now+120000,image:{assetId:randomUUID(),sha256:createHash('sha256').update(bytes).digest('hex'),byteLength:bytes.length,mime:'image/jpeg',width:16,height:16,altText:'Exact ALT'}});
@@ -29,7 +30,7 @@ test('general coordinator consumes one claim, sends only bound requests and stop
       async findOne(w,d,id){const r=records.get(id);return r&&r.workspaceId===w&&r.draftId===d?structuredClone(r):null;}
     });
     let revoked=false;
-    const runtime=createApprovedImageExecution({ledger,now:clock,readEnrollment:async()=>enrollment,resolveAuthorizedSnapshot:async()=>{
+    const runtime=createApprovedImageExecution({ledger,now:clock,waitForReadiness:async ms=>{assert.equal(ms,2000);now+=ms;if(scenario==='pending-revoked')revoked=true;},readEnrollment:async()=>enrollment,resolveAuthorizedSnapshot:async()=>{
       if(revoked)throw Error('revoked');return {plan,review,grant,epoch,bytes};
     },sessionFactory:target=>createApprovedImageSessionPolicy(target,async r=>{
       calls.push(r.method+' '+r.url);
@@ -46,7 +47,7 @@ test('general coordinator consumes one claim, sends only bound requests and stop
       if(r.method==='PUT'){assert.equal(stage,'uploading');assert.equal(r.url,url);assert.deepEqual(r.body,bytes);assert.equal(r.headers['content-type'],'image/jpeg');return reply(201,null);}
       if(r.method==='GET'){
         assert.equal(stage,'checking');assert.equal(r.url,'https://api.linkedin.com/rest/images/'+encodeURIComponent(image));
-        assert.equal(r.headers['linkedin-version'],'202610');return reply(200,{id:image,owner,status:scenario==='pending'?'PROCESSING':'AVAILABLE'});
+        assert.equal(r.headers['linkedin-version'],'202610');reads++;return reply(200,{id:image,owner,status:scenario==='pending'||scenario==='pending-revoked'||(scenario==='pending-then-available'&&reads===1)?'PROCESSING':'AVAILABLE'});
       }
       assert.equal(stage,'submitting');assert.equal(r.url,'https://api.linkedin.com/rest/posts');assert.equal(r.headers['linkedin-version'],'202610');
       const body=JSON.parse(r.body.toString());assert.equal(body.commentary,plan.text);assert.deepEqual(body.content,{media:{id:image,altText:plan.image.altText}});
@@ -55,11 +56,13 @@ test('general coordinator consumes one claim, sends only bound requests and stop
     },clock)});
     if(scenario==='lost-claim'){await assert.rejects(runtime.apply(q));assert.equal(calls.length,0);continue;}
     const result=await runtime.apply(q);
-    assert.equal(result.state,scenario==='accepted'?'accepted':'unknown');
+    assert.equal(result.state,scenario==='accepted'||scenario==='pending-then-available'?'accepted':'unknown');
     assert.equal(result.retryAllowed,false);assert.equal(result.publicationEnabled,false);
-    assert.equal(calls.filter(s=>s==='POST https://api.linkedin.com/rest/posts').length,scenario==='accepted'||scenario==='unknown'?1:0);
+    assert.equal(calls.filter(s=>s==='POST https://api.linkedin.com/rest/posts').length,scenario==='accepted'||scenario==='pending-then-available'||scenario==='unknown'?1:0);
     assert.equal(calls.filter(s=>s.startsWith('PUT ')).length,scenario==='revoked'||scenario==='bad-capability'?0:1);
     assert.equal(records.get(plan.planId)?.imageUrn,image);
+    assert.equal(reads,scenario==='pending'?3:scenario==='pending-then-available'?2:scenario==='revoked'||scenario==='bad-capability'?0:1);
+    assert.equal(records.get(plan.planId)?.readinessChecks,reads);
     assert.ok(!JSON.stringify(result).includes('urn:li:'));assert.ok(!JSON.stringify([...records.values()]).includes(url));
     const n=calls.length;await assert.rejects(runtime.apply(q));assert.equal(calls.length,n);
   }

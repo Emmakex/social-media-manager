@@ -2,6 +2,8 @@
 // Unmounted coordinator. Trusted resolver is NOT an MCP payload or a grant issuer.
 // Production must resolve current authenticated owner, active epoch, private
 // immutable plan/review/grant and normalized bytes at every checkpoint.
+import { setTimeout as delay } from 'node:timers/promises';
+import { MAX_IMAGE_READINESS_CHECKS,IMAGE_READINESS_INTERVAL_MS } from '../core/image-readiness-policy.ts';
 import { parseImagePlan,assertApprovedImagePlan,imagePlanHash,type ImagePlan } from '../core/linkedin-image-plan.ts';
 import { readOwnerEnrollment } from '../providers/linkedin-enrollment-reader.ts';
 import { createApprovedImageHttpsSession } from '../providers/linkedin-image-asset-https.ts';
@@ -14,7 +16,7 @@ type Request=Readonly<{draftId:string;planId:string;hash:string}>;
 type Snapshot=Readonly<{plan:ImagePlan;review:ImageReviewRecord;grant:ImageExecutionGrant;epoch:string;bytes:Uint8Array}>;
 type Dependencies=Readonly<{ledger:Pick<ImageExecutionLedger,'claim'|'advance'|'receipt'>;
   resolveAuthorizedSnapshot:(q:Request)=>Promise<Snapshot>;readEnrollment:()=>ReturnType<typeof readOwnerEnrollment>;
-  sessionFactory:typeof createApprovedImageHttpsSession;now?:()=>number}>;
+  sessionFactory:typeof createApprovedImageHttpsSession;now?:()=>number;waitForReadiness?:(ms:number)=>Promise<void>}>;
 export function createApprovedImageExecution(d:Dependencies){
   const now=d.now??Date.now;
   async function snapshot(q:Request){
@@ -59,9 +61,20 @@ export function createApprovedImageExecution(d:Dependencies){
         await guard();await advance('uploading');await guard();
         if(!await session.upload())throw Error('upload uncertain');
         await advance('uploaded');
-        await guard();await session.verifyIdentity();
-        await guard();await advance('checking');await guard();
-        if(!await session.availability())throw Error('availability not confirmed');
+        // One claim, one upload and one post. Only an authenticated exact
+        // pending status can permit another bounded read, never a write retry.
+        let available=false;
+        for(let i=0;i<MAX_IMAGE_READINESS_CHECKS;i++){
+          await guard();await session.verifyIdentity();
+          await guard();await advance('checking');await guard();
+          const readiness=await session.availability();
+          if(readiness==='available'){available=true;break;}
+          if(readiness!=='pending'||i+1>=MAX_IMAGE_READINESS_CHECKS)break;
+          if(now()+IMAGE_READINESS_INTERVAL_MS>=c.expiresAt)break;
+          if(d.waitForReadiness)await d.waitForReadiness(IMAGE_READINESS_INTERVAL_MS);
+          else await delay(IMAGE_READINESS_INTERVAL_MS);
+        }
+        if(!available)throw Error('availability not confirmed');
         await advance('available');
         await guard();await advance('submitting');await guard();
         const result=await session.post();

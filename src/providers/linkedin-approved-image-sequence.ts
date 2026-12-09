@@ -6,6 +6,8 @@ import { REST_IMAGE_CONTRACT_VERSION,prepareRestImageInitializeCandidate,prepare
   parseProviderIssuedImageCapability,classifyRestImageUploadObservation,classifyRestImageAvailability,
   prepareRestImagePostCandidate,classifyRestImagePostObservation } from './linkedin-rest-image-contract.ts';
 
+import { MAX_IMAGE_READINESS_CHECKS,IMAGE_READINESS_INTERVAL_MS } from '../core/image-readiness-policy.ts';
+
 type Identity=Readonly<{subject:string;clientId:string}>;
 type Input=Readonly<{plan:ImagePlan;approvedHash:string;bytes:Uint8Array;identity:Identity}>;
 type State='new'|'registering'|'registered'|'uploading'|'uploaded'|'checking'|'available'|'submitting'|'accepted'|'stopped';
@@ -18,7 +20,7 @@ export function createApprovedImageSequence(raw:Input,now=Date.now){
   check();
   // Validates account/subject binding before any operation can be constructed.
   prepareRestImageInitializeCandidate(input,now());
-  let state:State='new';
+  let state:State='new',checks=0,lastPendingAt:number|null=null;
   let registration:Parameters<typeof prepareProviderIssuedImageUploadCandidate>[0]['initialization']|undefined;
   let image:string|undefined,uploadedAt:number|undefined;
   let readiness:Parameters<typeof prepareRestImagePostCandidate>[0]['readiness']|undefined;
@@ -56,7 +58,9 @@ export function createApprovedImageSequence(raw:Input,now=Date.now){
       return Object.freeze({state:'uploaded-unverified' as const,publicationEnabled:false as const});
     }),
     checkAvailability:()=>transition(()=>{
-      requireState('uploaded');if(!image)throw Error('image missing');state='checking';
+      requireState('uploaded');if(!image||checks>=MAX_IMAGE_READINESS_CHECKS||
+        (lastPendingAt!==null&&now()-lastPendingAt<IMAGE_READINESS_INTERVAL_MS))throw Error('readiness check denied');
+      checks++;state='checking';
       return Object.freeze({url:'https://api.linkedin.com/rest/images/'+encodeURIComponent(image),method:'GET' as const,
         headers:Object.freeze({'linkedin-version':REST_IMAGE_CONTRACT_VERSION,'x-restli-protocol-version':'2.0.0','accept':'application/json'}),
         contractOnly:true as const,publicationEnabled:false as const});
@@ -64,7 +68,12 @@ export function createApprovedImageSequence(raw:Input,now=Date.now){
     observeAvailability:(r:Observation)=>transition(()=>{
       requireState('checking');if(!image||!validStatus(r))throw Error('invalid readiness');
       const owner='urn:li:person:'+identity.subject;
-      if(classifyRestImageAvailability({image,owner,status:r.status,redirected:r.redirected,body:r.body})!=='available')throw Error('availability denied');
+      const result=classifyRestImageAvailability({image,owner,status:r.status,redirected:r.redirected,body:r.body});
+      if(result==='pending'){
+        lastPendingAt=now();state=checks<MAX_IMAGE_READINESS_CHECKS?'uploaded':'stopped';
+        return Object.freeze({state:'pending' as const,publicationEnabled:false as const});
+      }
+      if(result!=='available')throw Error('availability denied');
       readiness=Object.freeze({status:200,redirected:false,observedAt:now(),body:Object.freeze({id:image,owner,status:'AVAILABLE'})});
       state='available';
       return Object.freeze({state:'available' as const,publicationEnabled:false as const});
