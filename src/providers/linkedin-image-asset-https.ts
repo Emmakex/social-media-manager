@@ -3,6 +3,7 @@
 // No fetch/redirect/proxy/retry layer, no Posts, GET image, refresh or deletion.
 import { request as httpsRequest } from 'node:https';
 import { createHash } from 'node:crypto';
+import { hostname, networkInterfaces } from 'node:os';
 import { ASSET_PILOT_FIXTURE_SHA256 } from './linkedin-image-asset-pilot.ts';
 import { parseRestImageInitialization } from './linkedin-rest-image-contract.ts';
 
@@ -145,12 +146,28 @@ export function createAssetPilotHttpsTransport():typeof fetch{
 }
 
 
+// The OVH path requires an explicitly isolated network namespace, an
+// unprivileged process, and no CI impersonation. Both paths remain fixture-only.
+export function assertAssetPilotLoopbackLab():void{
+  const mode=process.env.SMM_IMAGE_ASSET_TLS_LAB;
+  const ci=mode==='1'&&process.env.GITHUB_ACTIONS==='true'&&
+    process.env.RUNNER_ENVIRONMENT==='github-hosted';
+  const interfaces=Object.entries(networkInterfaces());
+  const ovh=mode==='ovh-isolated'&&process.platform==='linux'&&
+    hostname()==='kairoseth-devops-01'&&typeof process.getuid==='function'&&process.getuid()!==0&&
+    process.env.GITHUB_ACTIONS===undefined&&process.env.RUNNER_ENVIRONMENT===undefined&&
+    interfaces.length===1&&interfaces[0][0]==='lo'&&
+    !!interfaces[0][1]?.some(a=>a.internal&&a.address==='127.0.0.1')&&
+    (interfaces[0][1]??[]).every(a=>a.internal);
+  if(!ci&&!ovh)throw Error('isolated TLS lab required');
+}
+
 // Test-only adapter exercises the SAME private HTTPS exchange against a
 // disposable IPv4 loopback server, with an explicit ephemeral certificate.
 // No production URL is passed to the socket layer in this mode.
 export function createAssetPilotLoopbackLabTransport(port:number,ca:Buffer,now=Date.now):typeof fetch{
-  if(process.env.GITHUB_ACTIONS!=='true'||process.env.RUNNER_ENVIRONMENT!=='github-hosted'||
-    process.env.SMM_IMAGE_ASSET_TLS_LAB!=='1'||!Number.isInteger(port)||port<1024||port>65535||
+  assertAssetPilotLoopbackLab();
+  if(!Number.isInteger(port)||port<1024||port>65535||
     !Buffer.isBuffer(ca)||ca.length<128||ca.length>8192)throw Error('isolated TLS lab required');
   const certificate=Buffer.from(ca);
   return createAssetPilotRequestPolicy(async r=>{
