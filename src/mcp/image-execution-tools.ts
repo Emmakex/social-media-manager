@@ -10,8 +10,7 @@ type Dependencies=Readonly<{authorize:()=>Promise<ImageExecutionAccess>;
   apply:(q:ImageExecutionRequest,authorize:()=>Promise<ImageExecutionAccess>)=>Promise<unknown>;
   ledger:Pick<ImageExecutionLedger,'receipt'>}>;
 const id=z.string().regex(/^[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/);
-export function buildImageExecutionServer(d:Dependencies){
-  const server=new McpServer({name:'kairoseth-social-media-manager-image-execution',version:'0.1.0'},{maxToolInputElements:64});
+export function registerImageExecutionTools(server:McpServer,d:Dependencies){
   const run=async(apply:boolean,fn:()=>Promise<unknown>)=>{
     try{requireImageExecutionAccess(await d.authorize(),apply);return {content:[{type:'text' as const,text:JSON.stringify(await fn())}]};}
     catch{return {isError:true,content:[{type:'text' as const,text:'Image execution unavailable or uncertain. Check the receipt; do not retry automatically.'}]};}
@@ -28,5 +27,9 @@ export function buildImageExecutionServer(d:Dependencies){
     annotations:{readOnlyHint:true,destructiveHint:false,idempotentHint:true,openWorldHint:false},
     _meta:{securitySchemes:[{type:'oauth2',scopes:['social:read']}]}
   },q=>run(false,()=>d.ledger.receipt('smm-owner-workspace',q.draftId,q.planId)));
+}
+export function buildImageExecutionServer(d:Dependencies){
+  const server=new McpServer({name:'kairoseth-social-media-manager-image-execution',version:'0.1.0'},{maxToolInputElements:64});
+  registerImageExecutionTools(server,d);
   return server;
 }
