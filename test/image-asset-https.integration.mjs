@@ -11,7 +11,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { saveOwnerEnrollment } from '../src/providers/linkedin-vault.ts';
 import { linkedInScopes } from '../src/providers/linkedin-identity.ts';
-import { prepareLinkedInAssetPilotCandidate,runLinkedInAssetPilotCandidate,ASSET_PILOT_FIXTURE_SHA256 } from '../src/providers/linkedin-image-asset-pilot.ts';
+import { prepareLinkedInAssetPilotCandidate,runLinkedInAssetPilotCandidate,runLinkedInIssuedCapabilityLoopbackLab,ASSET_PILOT_FIXTURE_SHA256 } from '../src/providers/linkedin-image-asset-pilot.ts';
 import { assertAssetPilotLoopbackLab,createAssetPilotLoopbackLabTransport } from '../src/providers/linkedin-image-asset-https.ts';
 import { inspectAssetPilotJournal } from '../src/storage/image-asset-pilot-journal.ts';
 
@@ -51,7 +51,9 @@ function json(res,value,status=200){
 }
 async function fixture(root,name,tls,scenario){
   const artifact=scenario==='feedshare-success'?'feedshare-uploadedImage':'uploaded-image';
-  const uploadPath='/dms-uploads/TLS_FIXTURE_IMAGE/'+artifact+'/0?sync=0&ut=synthetic-fixture';
+  const issued=scenario.startsWith('issued-');
+  const uploadPath=issued?'/dms-uploads/opaque-key/region/variant/artifact/part/0?ut=synthetic%2Ffixture&v=beta':
+    '/dms-uploads/TLS_FIXTURE_IMAGE/'+artifact+'/0?sync=0&ut=synthetic-fixture';
   const uploadUrl='https://www.linkedin.com'+uploadPath;
   const home=join(root,name);await mkdir(home,{mode:0o700});
   await mkdir(join(home,'.smm-linkedin-image-pilot'),{mode:0o700});
@@ -108,7 +110,8 @@ async function fixture(root,name,tls,scenario){
         assert.equal(req.headers['x-restli-protocol-version'],'2.0.0');
         assert.equal(body.toString('utf8'),JSON.stringify({initializeUploadRequest:{owner:'urn:li:person:'+member.subject}}));
         assert.equal((await inspectAssetPilotJournal(dir)).stage,'initializing');
-        json(res,{value:{image,uploadUrl:scenario==='bad-capability'?'https://not-allowed.invalid/':uploadUrl,
+        json(res,{value:{image,uploadUrl:scenario==='bad-capability'||scenario==='issued-bad-origin'?'https://not-allowed.invalid/':
+          scenario==='issued-bad-path'?uploadUrl.replace('/region/','/a%2fb/'):uploadUrl,
           uploadUrlExpiresAt:expiresAt}});return;
       }
       if(route===uploadPath){
@@ -124,14 +127,15 @@ async function fixture(root,name,tls,scenario){
   return withServer(tls,handler,async port=>{
     const transport=createAssetPilotLoopbackLabTransport(port,tls.cert,clock);
     const input={root:home,expiresAt,confirmedHash:binding.hash};
-    const receipt=await runLinkedInAssetPilotCandidate(input,transport,clock);
+    const receipt=issued?await runLinkedInIssuedCapabilityLoopbackLab(input,port,tls.cert,clock):
+      await runLinkedInAssetPilotCandidate(input,transport,clock);
     if(serverError)throw serverError;
     assert.equal(receipt.publicationEnabled,false);
     assert.equal(receipt.readinessVerified,false);
     assert.equal(receipt.retryAllowed,false);
     assert.equal(receipt.journalConfirmed,true);
     const previous=ops.slice();
-    await assert.rejects(runLinkedInAssetPilotCandidate(input,transport,clock));
+    await assert.rejects(issued?runLinkedInIssuedCapabilityLoopbackLab(input,port,tls.cert,clock):runLinkedInAssetPilotCandidate(input,transport,clock));
     assert.deepEqual(ops,previous);
     assert.equal(connections.size,ops.length);
     return {receipt,ops};
@@ -145,6 +149,9 @@ test('real loopback HTTPS asset-only pipeline: single connection per request and
     const cases=[
       ['success','uploaded-unverified',image,complete],
       ['feedshare-success','uploaded-unverified',image,complete],
+      ['issued-success','uploaded-unverified',image,complete],
+      ['issued-bad-origin','unknown',image,complete.slice(0,3)],
+      ['issued-bad-path','unknown',image,complete.slice(0,3)],
       ['redirect','unknown',null,['introspect']],
       ['oversized-header','unknown',null,['introspect']],
       ['oversized-stream','unknown',null,['introspect']],

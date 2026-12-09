@@ -8,7 +8,7 @@ import { join,isAbsolute,resolve } from 'node:path';
 import { readOwnerEnrollment,reverifyOwnerEnrollment } from './linkedin-enrollment-reader.ts';
 import { parseImagePlan,imagePlanHash } from '../core/linkedin-image-plan.ts';
 import { REST_IMAGE_CONTRACT_VERSION,prepareRestImageInitializeCandidate,prepareRestImageUploadCandidate,
-  classifyRestImageUploadObservation,ImageCapabilityError } from './linkedin-rest-image-contract.ts';
+  classifyRestImageUploadObservation,ImageCapabilityError,prepareProviderIssuedImageUploadCandidate } from './linkedin-rest-image-contract.ts';
 import { createAssetPilotBinding,claimAssetPilot,assetPilotDirectory,assertDiagnosticPilotPredecessor,type AssetPilotSlot,type AssetPilotDiagnostic } from '../storage/image-asset-pilot-journal.ts';
 
 // Deterministically generated 256x256 RGB checkerboard; fully decoded during
@@ -86,9 +86,22 @@ export async function prepareLinkedInAssetPilotCandidate(root:string,expiresAt:n
   liveTime(e,expiresAt,now());
   return createAssetPilotBinding(e.accountId,ASSET_PILOT_FIXTURE_SHA256,expiresAt,slot);
 }
-export async function runLinkedInAssetPilotCandidate(input:{
-  root:string;expiresAt:number;confirmedHash:string;slot?:AssetPilotSlot
-},send:typeof fetch,now=Date.now){
+type AssetPilotInput={root:string;expiresAt:number;confirmedHash:string;slot?:AssetPilotSlot};
+export async function runLinkedInAssetPilotCandidate(input:AssetPilotInput,send:typeof fetch,now=Date.now){
+  return runAssetPilot(input,send,now,prepareRestImageUploadCandidate);
+}
+// Alternative controller can only use the built-in isolated, fixture-only TLS
+// transport. No arbitrary send function, real enrollment or owner CLI option.
+export async function runLinkedInIssuedCapabilityLoopbackLab(input:AssetPilotInput,port:number,ca:Buffer,now=Date.now){
+  const {assertAssetPilotLoopbackLab,createAssetPilotLoopbackLabTransport}=await import('./linkedin-image-asset-https.ts');
+  assertAssetPilotLoopbackLab();
+  if(input.slot!==undefined&&input.slot!=='original')throw Error('lab slot denied');
+  const p=await paths(input.root),e=await readOwnerEnrollment(p.vault,now);
+  if(e.credentials.clientId!=='tls-fixture-app'||e.credentials.clientSecret!=='tls-fixture-secret'||
+    e.credentials.accessToken!=='tls-fixture-token'||e.subject!=='TLS_FIXTURE_MEMBER')throw Error('non-fixture enrollment denied');
+  return runAssetPilot(input,createAssetPilotLoopbackLabTransport(port,ca,now,'issued-capability'),now,prepareProviderIssuedImageUploadCandidate);
+}
+async function runAssetPilot(input:AssetPilotInput,send:typeof fetch,now:()=>number,prepareUpload:typeof prepareRestImageUploadCandidate){
   // The trusted caller supplies the transport explicitly. This module is never
   // called from MCP, the production runtime, or a CLI in this increment.
   if(typeof send!=='function')throw Error('explicit transport required');
@@ -141,7 +154,7 @@ export async function runLinkedInAssetPilotCandidate(input:{
     liveTime(e,expiresAt,now());
     // Validate destination before doing any further identity calls.
     diagnostic='FIRST_UPLOAD_VALIDATION';
-    prepareRestImageUploadCandidate({...base,initialization:{planId:plan.planId,hash:approvedHash,
+    prepareUpload({...base,initialization:{planId:plan.planId,hash:approvedHash,
       accountId:e.accountId,imageSha256:ASSET_PILOT_FIXTURE_SHA256,version:REST_IMAGE_CONTRACT_VERSION,
       observedAt,body:observation}},now());
     diagnostic='SECOND_IDENTITY';
@@ -149,7 +162,7 @@ export async function runLinkedInAssetPilotCandidate(input:{
     diagnostic='POST_IDENTITY_TIME';
     liveTime(e,expiresAt,now());
     diagnostic='FINAL_UPLOAD_VALIDATION';
-    const put=prepareRestImageUploadCandidate({...base,initialization:{planId:plan.planId,hash:approvedHash,
+    const put=prepareUpload({...base,initialization:{planId:plan.planId,hash:approvedHash,
       accountId:e.accountId,imageSha256:ASSET_PILOT_FIXTURE_SHA256,version:REST_IMAGE_CONTRACT_VERSION,
       observedAt,body:observation}},now());
     diagnostic='UPLOAD_JOURNAL';

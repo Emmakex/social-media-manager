@@ -5,7 +5,7 @@ import { request as httpsRequest } from 'node:https';
 import { createHash } from 'node:crypto';
 import { hostname, networkInterfaces } from 'node:os';
 import { ASSET_PILOT_FIXTURE_SHA256 } from './linkedin-image-asset-pilot.ts';
-import { parseRestImageInitialization } from './linkedin-rest-image-contract.ts';
+import { parseRestImageInitialization,parseProviderIssuedImageCapability } from './linkedin-rest-image-contract.ts';
 
 const introspection='https://www.linkedin.com/oauth/v2/introspectToken';
 const userinfo='https://api.linkedin.com/v2/userinfo';
@@ -23,6 +23,9 @@ type Exchange=(r:WireRequest)=>Promise<WireReply>;
 // An injected exchange is for isolated tests only. The real exchange below
 // never follows redirects and makes exactly one https.request per invocation.
 export function createAssetPilotRequestPolicy(exchange:Exchange,now=Date.now):typeof fetch{
+  return createRequestPolicy(exchange,now,parseRestImageInitialization);
+}
+function createRequestPolicy(exchange:Exchange,now:()=>number,parseCapability:typeof parseRestImageInitialization):typeof fetch{
   let index=0,active=false,closed=false,uploadUrl:string|null=null,uploadExpiry=0;
   let bearer:string|null=null;
   return async(input,init)=>{
@@ -90,7 +93,7 @@ export function createAssetPilotRequestPolicy(exchange:Exchange,now=Date.now):ty
         // journal even when the transient upload capability is invalid.
         try{
           if(!/^application\/json(?:\s*;|$)/i.test(r.contentType??''))throw Error();
-          const cap=parseRestImageInitialization(JSON.parse(new TextDecoder('utf-8',{fatal:true}).decode(r.body)),now());
+          const cap=parseCapability(JSON.parse(new TextDecoder('utf-8',{fatal:true}).decode(r.body)),now());
           uploadUrl=cap.uploadUrl;uploadExpiry=cap.uploadUrlExpiresAt;
         }catch{closed=true;}
       }
@@ -165,12 +168,13 @@ export function assertAssetPilotLoopbackLab():void{
 // Test-only adapter exercises the SAME private HTTPS exchange against a
 // disposable IPv4 loopback server, with an explicit ephemeral certificate.
 // No production URL is passed to the socket layer in this mode.
-export function createAssetPilotLoopbackLabTransport(port:number,ca:Buffer,now=Date.now):typeof fetch{
+export function createAssetPilotLoopbackLabTransport(port:number,ca:Buffer,now=Date.now,mode:'strict'|'issued-capability'='strict'):typeof fetch{
   assertAssetPilotLoopbackLab();
   if(!Number.isInteger(port)||port<1024||port>65535||
     !Buffer.isBuffer(ca)||ca.length<128||ca.length>8192)throw Error('isolated TLS lab required');
+  if(mode!=='strict'&&mode!=='issued-capability')throw Error('invalid lab mode');
   const certificate=Buffer.from(ca);
-  return createAssetPilotRequestPolicy(async r=>{
+  return createRequestPolicy(async r=>{
     if(r.url===introspection){
       const p=new URLSearchParams(r.body.toString('utf8'));
       if(p.get('client_id')!=='tls-fixture-app'||p.get('client_secret')!=='tls-fixture-secret'||
@@ -184,5 +188,5 @@ export function createAssetPilotLoopbackLabTransport(port:number,ca:Buffer,now=D
     const local=new URL('https://127.0.0.1:'+port);
     local.pathname=remote.pathname;local.search=remote.search;
     return exchangeHttps({...r,url:local.href},certificate);
-  },now);
+  },now,mode==='issued-capability'?parseProviderIssuedImageCapability:parseRestImageInitialization);
 }

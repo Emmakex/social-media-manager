@@ -6,7 +6,8 @@ import { createHash } from 'node:crypto';
 import { parseImagePlan,imagePlanHash } from '../src/core/linkedin-image-plan.ts';
 import { REST_IMAGE_CONTRACT_VERSION,prepareRestImageInitializeCandidate,parseRestImageInitialization,
   prepareRestImageUploadCandidate,classifyRestImageUploadObservation,
-  classifyRestImageAvailability,prepareRestImagePostCandidate,classifyRestImagePostObservation,ImageCapabilityError } from '../src/providers/linkedin-rest-image-contract.ts';
+  classifyRestImageAvailability,prepareRestImagePostCandidate,classifyRestImagePostObservation,ImageCapabilityError,
+  parseProviderIssuedImageCapability,prepareProviderIssuedImageUploadCandidate } from '../src/providers/linkedin-rest-image-contract.ts';
 
 const now=1700000000000;
 const identity={subject:'CI_SIMULATION',clientId:'synthetic-fixture'};
@@ -197,4 +198,35 @@ test('path shape diagnostics disclose only fixed categories and never relax reje
   for(const [value,shape] of cases)assert.throws(
     ()=>parseRestImageInitialization({value:{...base,uploadUrl:value}},now),
     e=>e instanceof ImageCapabilityError&&e.code==='CAPABILITY_PATH_DENIED'&&e.pathShape===shape&&e.message==='CAPABILITY_PATH_DENIED');
+});
+
+test('issued capability lab parser keeps opaque provider path and exact query while strict policy remains unchanged',()=>{
+  const base=registration().value;
+  const alternative='https://www.linkedin.com/dms-uploads/opaque-key/region/variant/artifact/part/0?ut=fixture%2Fvalue&v=beta';
+  const observation={value:{...base,uploadUrl:alternative}};
+  assert.throws(()=>parseRestImageInitialization(observation,now));
+  assert.deepEqual(parseProviderIssuedImageCapability(observation,now),observation.value);
+  const prepared=prepareProviderIssuedImageUploadCandidate({...init(),initialization:{
+    planId:plan.planId,hash,accountId,imageSha256:plan.image.sha256,version:REST_IMAGE_CONTRACT_VERSION,
+    observedAt:now-1000,body:observation
+  }},now);
+  assert.equal(prepared.url,alternative);assert.equal(prepared.image,image);
+  assert.deepEqual(prepared.body,bytes);assert.equal(prepared.publicationEnabled,false);
+  assert.throws(()=>prepareProviderIssuedImageUploadCandidate({...init(),initialization:{
+    planId:plan.planId,hash,accountId:'other',imageSha256:plan.image.sha256,version:REST_IMAGE_CONTRACT_VERSION,
+    observedAt:now-1000,body:observation
+  }},now));
+  for(const candidate of [
+    alternative.replace('https:','http:'),alternative.replace('www.linkedin.com','www.linkedin.com.evil.example'),
+    alternative.replace('www.linkedin.com','www.linkedin.com:444'),
+    alternative.replace('www.linkedin.com','user:pass@www.linkedin.com'),
+    alternative.replace('/dms-uploads/','/rest/posts/'),
+    alternative.replace('/region/','/../'),alternative.replace('/region/','/%2e%2e/'),
+    alternative.replace('/region/','/a%2fb/'),alternative.replace('/region/','/a%5cb/'),
+    alternative.replace('/region/','/a%252fb/'),alternative.replace('/region/','//'),
+    alternative.replace('/region/','/a;b/'),alternative.replace('/region/','/a%00b/'),
+    alternative+'&sync=1',alternative+'&sync=0&sync=0',alternative+'&x=%0d',
+    alternative+'&x=%zz',alternative+'#fragment',alternative.split('?')[0]
+  ])assert.throws(()=>parseProviderIssuedImageCapability({value:{...base,uploadUrl:candidate}},now),undefined,candidate);
+  assert.throws(()=>parseProviderIssuedImageCapability(observation,base.uploadUrlExpiresAt));
 });

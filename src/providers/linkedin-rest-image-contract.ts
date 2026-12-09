@@ -84,14 +84,51 @@ export function parseRestImageInitialization(raw:unknown,now:number){
     throw new ImageCapabilityError('CAPABILITY_SYNC_DENIED');
   return Object.freeze({image,uploadUrl:v.uploadUrl,uploadUrlExpiresAt:v.uploadUrlExpiresAt});
 }
+// Lab-only alternative: the response's image URN and opaque URL form one
+// capability, not a URL reconstructed from the URN. This pure parser does NOT
+// establish provenance: only the closed authenticated initializer exchange can
+// bind a capability for a later PUT. Existing owner CLI uses the strict parser.
+export function parseProviderIssuedImageCapability(raw:unknown,now:number){
+  clock(now);
+  const v=object(object(raw).value);
+  const image=imageUrn(v.image);
+  if(typeof v.uploadUrl!=='string'||v.uploadUrl.length>4096||/[\x00-\x20\x7f\\#]/.test(v.uploadUrl))
+    throw new ImageCapabilityError('CAPABILITY_URL_INVALID');
+  if(typeof v.uploadUrlExpiresAt!=='number'||!Number.isSafeInteger(v.uploadUrlExpiresAt))
+    throw new ImageCapabilityError('CAPABILITY_EXPIRY_INVALID');
+  if(v.uploadUrlExpiresAt<=now)throw new ImageCapabilityError('CAPABILITY_EXPIRED');
+  let url:URL;
+  try{url=new URL(v.uploadUrl);}catch{throw new ImageCapabilityError('CAPABILITY_URL_INVALID');}
+  if(url.origin!=='https://www.linkedin.com'||url.username||url.password)
+    throw new ImageCapabilityError('CAPABILITY_ORIGIN_DENIED');
+  if(url.href!==v.uploadUrl)throw new ImageCapabilityError('CAPABILITY_URL_NONCANONICAL');
+  // Local security envelope, NOT a provider guarantee. No fixed segment count,
+  // image-ID embedding, artifact name or index. Keep only the upload namespace
+  // with unambiguous ASCII segments: no escapes, empty segments, dot traversal
+  // or alternate delimiters. Never decode, normalize, or reconstruct the URL.
+  if(!url.pathname.startsWith('/dms-uploads/'))throw new ImageCapabilityError('CAPABILITY_PATH_DENIED');
+  const segments=url.pathname.slice('/dms-uploads/'.length).split('/');
+  if(segments.some(part=>! /^[A-Za-z0-9._~-]+$/.test(part)||part==='.'||part==='..'))
+    throw new ImageCapabilityError('CAPABILITY_PATH_DENIED');
+  // Query stays opaque and byte-for-byte unchanged. No mandatory sync key;
+  // explicitly synchronous/ambiguous requests remain denied. Require a query
+  // for this conservative candidate, reject malformed escapes and controls.
+  if(!url.search||/%(?![0-9a-f]{2})|%(?:0[0-9a-f]|1[0-9a-f]|7f)/i.test(url.search))
+    throw new ImageCapabilityError('CAPABILITY_URL_INVALID');
+  const sync=url.searchParams.getAll('sync');
+  if(sync.length>1||(sync.length===1&&sync[0]!=='0'))
+    throw new ImageCapabilityError('CAPABILITY_SYNC_DENIED');
+  return Object.freeze({image,uploadUrl:v.uploadUrl,uploadUrlExpiresAt:v.uploadUrlExpiresAt});
+}
 // Pure request preparation for the documented image PUT. The initializer
 // observation must come from the same plan's durable claim in a future runtime.
 // No Authorization header or live transport is constructed here.
-export function prepareRestImageUploadCandidate(input:{
+type ImageUploadPreparation={
   plan:ImagePlan;approvedHash:string;bytes:Uint8Array;identity:Identity;
   initialization:Readonly<{planId:string;hash:string;accountId:string;imageSha256:string;
     version:typeof REST_IMAGE_CONTRACT_VERSION;observedAt:number;body:unknown}>
-},now:number){
+};
+function prepareImageUpload(input:ImageUploadPreparation,now:number,parseCapability:typeof parseRestImageInitialization){
   const bytes=Buffer.from(input.bytes);
   const p=assertApprovedImagePlan(input.plan,input.approvedHash,bytes,clock(now));
   checkedAuthor(p,input.identity);
@@ -100,11 +137,18 @@ export function prepareRestImageUploadCandidate(input:{
     i.imageSha256!==p.image.sha256||i.version!==REST_IMAGE_CONTRACT_VERSION||
     !Number.isSafeInteger(i.observedAt)||i.observedAt<=0||i.observedAt>now)
     throw Error('initialization binding mismatch');
-  const capability=parseRestImageInitialization(i.body,now);
+  const capability=parseCapability(i.body,now);
   return Object.freeze({url:capability.uploadUrl,method:'PUT' as const,
     headers:Object.freeze({'content-type':p.image.mime}),body:bytes,
     image:capability.image,uploadUrlExpiresAt:capability.uploadUrlExpiresAt,
     contractOnly:true as const,publicationEnabled:false as const});
+}
+export function prepareRestImageUploadCandidate(input:ImageUploadPreparation,now:number){
+  return prepareImageUpload(input,now,parseRestImageInitialization);
+}
+// Pure lab preparation only; cannot authenticate the initializer observation.
+export function prepareProviderIssuedImageUploadCandidate(input:ImageUploadPreparation,now:number){
+  return prepareImageUpload(input,now,parseProviderIssuedImageCapability);
 }
 // A successful asynchronous byte upload does not prove availability.
 // No retry, implicit fallback, post creation or readiness assertion.
