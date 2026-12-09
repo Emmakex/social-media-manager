@@ -147,6 +147,10 @@ async function exchangeHttps(r:WireRequest,labCA?:Buffer):Promise<WireReply>{
 export function createAssetPilotHttpsTransport():typeof fetch{
   return createAssetPilotRequestPolicy(exchangeHttps);
 }
+// Dedicated owner-only candidate, no injected exchange or alternate CA.
+export function createIssuedAssetPilotHttpsTransport():typeof fetch{
+  return createRequestPolicy(exchangeHttps,Date.now,parseProviderIssuedImageCapability);
+}
 
 
 // The OVH path requires an explicitly isolated network namespace, an

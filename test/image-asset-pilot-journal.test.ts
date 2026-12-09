@@ -133,3 +133,34 @@ test('compatibility slot requires both retained predecessor outcomes and can be 
     await assert.rejects(claimAssetPilot(third,b3,b3.hash,now+13));
   });
 });
+
+test('issued slot requires all three retained pre-upload outcomes and one exclusive claim',async()=>{
+  for(const kind of ['missing','wrong-code','success'] as const)await fixture(async dir=>{
+    const second=join(dir,'..','image-asset-pilot-diagnostic-02');
+    const third=join(dir,'..','image-asset-pilot-compatibility-03');
+    const fourth=join(dir,'..','image-asset-pilot-issued-04');
+    const first=await claimAssetPilot(dir,binding,binding.hash,now);
+    await first.initializing(now+1);await first.registered(image,now+2);await first.finish('unknown',now+3);
+    const b2=createAssetPilotBinding(binding.accountId,binding.imageSha256,binding.expiresAt,'diagnostic-02');
+    const b3=createAssetPilotBinding(binding.accountId,binding.imageSha256,binding.expiresAt,'compatibility-03');
+    const b4=createAssetPilotBinding(binding.accountId,binding.imageSha256,binding.expiresAt,'issued-04');
+    const h2=await claimAssetPilot(second,b2,b2.hash,now+4);
+    await h2.initializing(now+5);await h2.registered(image,now+6);await h2.finish('unknown',now+7,'CAPABILITY_PATH_DENIED');
+    await assert.rejects(claimAssetPilot(fourth,b4,b4.hash,now+8));
+    if(kind==='missing')return;
+    const h3=await claimAssetPilot(third,b3,b3.hash,now+8);
+    await h3.initializing(now+9);await h3.registered(image,now+10);await h3.finish('unknown',now+11,kind==='wrong-code'?'PATH_ID_MISMATCH':'PATH_SEGMENT_COUNT_DENIED');
+    if(kind==='wrong-code'){await assert.rejects(claimAssetPilot(fourth,b4,b4.hash,now+12));return;}
+    const paths=[dir,second,third];
+    const snapshot=async()=>Promise.all(paths.map(async p=>Promise.all((await readdir(p)).sort().map(n=>readFile(join(p,n))))));
+    const before=await snapshot();
+    const attempts=await Promise.allSettled([claimAssetPilot(fourth,b4,b4.hash,now+12),claimAssetPilot(fourth,b4,b4.hash,now+12)]);
+    assert.equal(attempts.filter(x=>x.status==='fulfilled').length,1);
+    const win=attempts.find(x=>x.status==='fulfilled');assert.ok(win);
+    await win.value.initializing(now+13);await win.value.registered(image,now+14);await win.value.uploading(now+15);
+    await win.value.finish('uploaded-unverified',now+16,'UPLOAD_ACCEPTED_UNVERIFIED');
+    assert.equal((await inspectAssetPilotJournal(fourth)).diagnostic,'UPLOAD_ACCEPTED_UNVERIFIED');
+    assert.deepEqual(await snapshot(),before);
+    await assert.rejects(claimAssetPilot(fourth,b4,b4.hash,now+17));
+  });
+});

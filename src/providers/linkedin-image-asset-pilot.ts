@@ -88,14 +88,21 @@ export async function prepareLinkedInAssetPilotCandidate(root:string,expiresAt:n
 }
 type AssetPilotInput={root:string;expiresAt:number;confirmedHash:string;slot?:AssetPilotSlot};
 export async function runLinkedInAssetPilotCandidate(input:AssetPilotInput,send:typeof fetch,now=Date.now){
+  if(input.slot==='issued-04')throw Error('issued slot requires dedicated controller');
   return runAssetPilot(input,send,now,prepareRestImageUploadCandidate);
+}
+// Fixed fourth slot, authenticated HTTPS only. No injected clock or exchange.
+export async function runLinkedInIssuedCapabilityOwnerCandidate(input:AssetPilotInput){
+  if(input.slot!=='issued-04')throw Error('issued slot required');
+  const {createIssuedAssetPilotHttpsTransport}=await import('./linkedin-image-asset-https.ts');
+  return runAssetPilot(input,createIssuedAssetPilotHttpsTransport(),Date.now,prepareProviderIssuedImageUploadCandidate);
 }
 // Alternative controller can only use the built-in isolated, fixture-only TLS
 // transport. No arbitrary send function, real enrollment or owner CLI option.
 export async function runLinkedInIssuedCapabilityLoopbackLab(input:AssetPilotInput,port:number,ca:Buffer,now=Date.now){
   const {assertAssetPilotLoopbackLab,createAssetPilotLoopbackLabTransport}=await import('./linkedin-image-asset-https.ts');
   assertAssetPilotLoopbackLab();
-  if(input.slot!==undefined&&input.slot!=='original')throw Error('lab slot denied');
+  if(input.slot!==undefined&&input.slot!=='original'&&input.slot!=='issued-04')throw Error('lab slot denied');
   const p=await paths(input.root),e=await readOwnerEnrollment(p.vault,now);
   if(e.credentials.clientId!=='tls-fixture-app'||e.credentials.clientSecret!=='tls-fixture-secret'||
     e.credentials.accessToken!=='tls-fixture-token'||e.subject!=='TLS_FIXTURE_MEMBER')throw Error('non-fixture enrollment denied');

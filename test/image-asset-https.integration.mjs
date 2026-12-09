@@ -6,14 +6,14 @@ import assert from 'node:assert/strict';
 import { createServer } from 'node:https';
 import { createHash } from 'node:crypto';
 import { execFileSync } from 'node:child_process';
-import { mkdtemp,mkdir,readFile,rm } from 'node:fs/promises';
+import { mkdtemp,mkdir,readFile,rm,readdir } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { saveOwnerEnrollment } from '../src/providers/linkedin-vault.ts';
 import { linkedInScopes } from '../src/providers/linkedin-identity.ts';
 import { prepareLinkedInAssetPilotCandidate,runLinkedInAssetPilotCandidate,runLinkedInIssuedCapabilityLoopbackLab,ASSET_PILOT_FIXTURE_SHA256 } from '../src/providers/linkedin-image-asset-pilot.ts';
 import { assertAssetPilotLoopbackLab,createAssetPilotLoopbackLabTransport } from '../src/providers/linkedin-image-asset-https.ts';
-import { inspectAssetPilotJournal } from '../src/storage/image-asset-pilot-journal.ts';
+import { inspectAssetPilotJournal,claimAssetPilot,assetPilotDirectory } from '../src/storage/image-asset-pilot-journal.ts';
 
 assertAssetPilotLoopbackLab();
 const now=1700000000000,clock=()=>now,expiresAt=now+120000;
@@ -58,8 +58,25 @@ async function fixture(root,name,tls,scenario){
   const home=join(root,name);await mkdir(home,{mode:0o700});
   await mkdir(join(home,'.smm-linkedin-image-pilot'),{mode:0o700});
   await saveOwnerEnrollment(join(home,'.smm-linkedin-personal'),credentials,member);
-  const dir=join(home,'.smm-linkedin-image-pilot','image-asset-pilot');
-  const binding=await prepareLinkedInAssetPilotCandidate(home,expiresAt,clock);
+  const fourth=scenario.startsWith('issued-fourth-');
+  const slot=fourth?'issued-04':'original';
+  const parent=join(home,'.smm-linkedin-image-pilot');
+  const prior=['original','diagnostic-02','compatibility-03'];
+  if(fourth){
+    for(const [i,oldSlot] of prior.entries()){
+      const old=await prepareLinkedInAssetPilotCandidate(home,expiresAt,clock,oldSlot);
+      const h=await claimAssetPilot(join(parent,assetPilotDirectory(oldSlot)),old,old.hash,now);
+      await h.initializing(now);await h.registered('urn:li:image:PREVIOUS_'+i,now);
+      await h.finish('unknown',now,[undefined,'CAPABILITY_PATH_DENIED','PATH_SEGMENT_COUNT_DENIED'][i]);
+    }
+  }
+  const dir=join(parent,assetPilotDirectory(slot));
+  const binding=await prepareLinkedInAssetPilotCandidate(home,expiresAt,clock,slot);
+  const snapshot=async()=>Promise.all(prior.map(async s=>{
+    const p=join(parent,assetPilotDirectory(s));
+    return Promise.all((await readdir(p)).sort().map(n=>readFile(join(p,n))));
+  }));
+  const before=fourth?await snapshot():null;
   const ops=[],connections=new Set();let serverError;
   const handler=async(req,res)=>{
     try{
@@ -111,7 +128,7 @@ async function fixture(root,name,tls,scenario){
         assert.equal(body.toString('utf8'),JSON.stringify({initializeUploadRequest:{owner:'urn:li:person:'+member.subject}}));
         assert.equal((await inspectAssetPilotJournal(dir)).stage,'initializing');
         json(res,{value:{image,uploadUrl:scenario==='bad-capability'||scenario==='issued-bad-origin'?'https://not-allowed.invalid/':
-          scenario==='issued-bad-path'?uploadUrl.replace('/region/','/a%2fb/'):uploadUrl,
+          (scenario==='issued-bad-path'||scenario==='issued-fourth-bad-path')?uploadUrl.replace('/region/','/a%2fb/'):uploadUrl,
           uploadUrlExpiresAt:expiresAt}});return;
       }
       if(route===uploadPath){
@@ -126,7 +143,7 @@ async function fixture(root,name,tls,scenario){
   };
   return withServer(tls,handler,async port=>{
     const transport=createAssetPilotLoopbackLabTransport(port,tls.cert,clock);
-    const input={root:home,expiresAt,confirmedHash:binding.hash};
+    const input={root:home,expiresAt,confirmedHash:binding.hash,slot};
     const receipt=issued?await runLinkedInIssuedCapabilityLoopbackLab(input,port,tls.cert,clock):
       await runLinkedInAssetPilotCandidate(input,transport,clock);
     if(serverError)throw serverError;
@@ -138,6 +155,11 @@ async function fixture(root,name,tls,scenario){
     await assert.rejects(issued?runLinkedInIssuedCapabilityLoopbackLab(input,port,tls.cert,clock):runLinkedInAssetPilotCandidate(input,transport,clock));
     assert.deepEqual(ops,previous);
     assert.equal(connections.size,ops.length);
+    if(fourth){
+      assert.deepEqual(await snapshot(),before);
+      assert.equal((await inspectAssetPilotJournal(dir)).diagnostic,receipt.diagnostic);
+      assert.equal(receipt.diagnostic,scenario==='issued-fourth-bad-path'?'CAPABILITY_PATH_DENIED':'UPLOAD_ACCEPTED_UNVERIFIED');
+    }
     return {receipt,ops};
   });
 }
@@ -150,6 +172,8 @@ test('real loopback HTTPS asset-only pipeline: single connection per request and
       ['success','uploaded-unverified',image,complete],
       ['feedshare-success','uploaded-unverified',image,complete],
       ['issued-success','uploaded-unverified',image,complete],
+      ['issued-fourth-success','uploaded-unverified',image,complete],
+      ['issued-fourth-bad-path','unknown',image,complete.slice(0,3)],
       ['issued-bad-origin','unknown',image,complete.slice(0,3)],
       ['issued-bad-path','unknown',image,complete.slice(0,3)],
       ['redirect','unknown',null,['introspect']],
