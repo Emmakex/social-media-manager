@@ -1,6 +1,6 @@
 // Copyright (c) 2026 Eduardo Yauri. All rights reserved.
 // Proposed dedicated host. This constant does not provision DNS, TLS or OAuth.
-export const IMAGE_UNIFIED_ORIGIN='https://multimedia.kairoseth.com';
+export const IMAGE_UNIFIED_ORIGIN='https://social.kairoseth.com';
 export const IMAGE_UNIFIED_RESOURCE=IMAGE_UNIFIED_ORIGIN+'/mcp';
 export const IMAGE_UNIFIED_HOST=new URL(IMAGE_UNIFIED_ORIGIN).host;
 export const IMAGE_UNIFIED_METADATA='/.well-known/oauth-protected-resource/mcp';

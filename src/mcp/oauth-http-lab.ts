@@ -14,6 +14,7 @@ import { bindMediaRequest } from '../service/media-request-boundary.ts';
 import type { createMediaPipeline } from '../service/media-pipeline.ts';
 import { buildConnectionStatusServer } from './connection-status.ts';
 import { McpResourcePolicy } from '../auth/mcp-resource.ts';
+import type { createUnifiedImageComposition } from '../service/image-unified-composition.ts';
 import type { PublicationService } from '../service/publication-service.ts';
 
 function send(res:ServerResponse,status:number,value:unknown){
@@ -32,12 +33,13 @@ async function parse(req:IncomingMessage){
   return JSON.parse(Buffer.concat(chunks).toString('utf8')) as unknown;
 }
 const permitted=new Set(['initialize','notifications/initialized','ping','tools/list','tools/call']);
-export async function startOAuthHttpLab(service:PublicationService,policy:McpResourcePolicy,options:Readonly<{port?:number;draftOnly?:boolean;connectionOnly?:boolean;fileProbe?:boolean;byteProbe?:ByteProbe;linkedInDrafts?:LinkedInDraftService;linkedInExecution?:LinkedInApprovalService;mediaIngestion?:Pick<Awaited<ReturnType<typeof createMediaPipeline>>,'ingest'>}>={}){
+export async function startOAuthHttpLab(service:PublicationService,policy:McpResourcePolicy,options:Readonly<{port?:number;draftOnly?:boolean;connectionOnly?:boolean;fileProbe?:boolean;byteProbe?:ByteProbe;linkedInDrafts?:LinkedInDraftService;linkedInExecution?:LinkedInApprovalService;mediaIngestion?:Pick<Awaited<ReturnType<typeof createMediaPipeline>>,'ingest'>;integratedMedia?:Pick<Awaited<ReturnType<typeof createUnifiedImageComposition>>,'register'>}>={}){
   const port=options.port??0;
   if(!Number.isInteger(port)||port<0||port>65535)throw Error('invalid port');
   const draftOnly=options.draftOnly===true;
   const connectionOnly=options.connectionOnly===true;
   const fileProbe=options.fileProbe===true;
+  if(Boolean(options.integratedMedia)!==policy.integratedMedia||(options.integratedMedia&&(!options.linkedInExecution||options.mediaIngestion||fileProbe)))throw Error('integrated multimedia mode mismatch');
   if(Boolean(options.mediaIngestion)!==policy.mediaOnly||(options.mediaIngestion&&(!connectionOnly||!draftOnly||fileProbe||options.byteProbe||options.linkedInDrafts||options.linkedInExecution)))throw Error('media mode mismatch');
   if(Boolean(options.byteProbe)!==policy.byteProbe||(options.byteProbe&&!fileProbe))throw Error('byte probe mode mismatch');
   if(fileProbe!==policy.fileProbe||(fileProbe&&(!connectionOnly||!draftOnly||options.linkedInDrafts||options.linkedInExecution)))throw Error('file probe mode mismatch');
@@ -82,6 +84,15 @@ export async function startOAuthHttpLab(service:PublicationService,policy:McpRes
       const result=await policy.authorize(req.headers.authorization,options.mediaIngestion&&tool===MEDIA_TOOL?undefined:tool);
       if(!result.ok){deny(result);return;}
       const mcp=result.compatibilityOnly?buildConnectionStatusServer():options.linkedInDrafts?buildLinkedInDraftServer(options.linkedInDrafts,result.context,options.linkedInExecution):connectionOnly?buildConnectionStatusServer(Boolean(options.mediaIngestion)):buildMockMcpServer(service,result.context,!draftOnly);
+      if(options.integratedMedia){
+        const header=req.headers.authorization;
+        options.integratedMedia.register(mcp,async()=>{
+          if(res.destroyed||req.aborted)throw Error('request closed');
+          const a=await policy.authorize(header,tool);
+          if(!a.ok||res.destroyed||req.aborted)throw Error('forbidden');
+          return {context:a.context,scopes:a.scopes};
+        });
+      }
       if(options.mediaIngestion)registerMediaIngestionTool(mcp,bindMediaRequest(policy,req.headers.authorization,options.mediaIngestion),async()=>{
         const fresh=await policy.authorize(req.headers.authorization,MEDIA_TOOL);
         if(fresh.ok)return null;

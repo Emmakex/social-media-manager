@@ -9,7 +9,7 @@ import { homedir } from 'node:os';
 import { pathToFileURL } from 'node:url';
 import { IMAGE_DB_ROLES,IMAGE_UNIFIED_DB,IMAGE_UNIFIED_MONGO,parseImageDbSecrets,connectUnifiedImageMongo } from '../src/storage/image-unified-mongo.ts';
 import { IMAGE_DRAFT_COLLECTION,IMAGE_DRAFT_TTL_INDEX } from '../src/storage/image-draft-storage.ts';
-import { parseUnifiedImageConfig } from '../src/runtime/image-unified-config.ts';
+import { parseIntegratedMediaConfig } from '../src/runtime/integrated-media-config.ts';
 export async function provisionNewMultimediaDatabase(admin:MongoClient,raw:unknown){
   const secrets=parseImageDbSecrets(raw),db=admin.db(IMAGE_UNIFIED_DB);
   const status=await admin.db('admin').command({connectionStatus:1});
@@ -46,7 +46,7 @@ if(process.argv[1]&&import.meta.url===pathToFileURL(process.argv[1]).href){
     process.umask(0o077);
     const root=join(homedir(),'.smm-multimedia'),config=await privateText(root,'multimedia.json'),parsed:unknown=JSON.parse(config);
     if(config!==JSON.stringify(parsed)+'\n')throw Error('noncanonical config');
-    const cfg=parseUnifiedImageConfig(parsed),env=await privateText(join(homedir(),'.smm-private-staging'),'mongo.env');
+    const cfg=parseIntegratedMediaConfig(parsed),env=await privateText(join(homedir(),'.smm-private-staging'),'mongo.env');
     const match=/^MONGO_INITDB_ROOT_USERNAME=([A-Za-z0-9_-]{1,64})\nMONGO_INITDB_ROOT_PASSWORD=([A-Za-z0-9_-]{32,256})\n$/.exec(env);
     if(!match)throw Error('unexpected admin credential format');
     admin=new MongoClient(IMAGE_UNIFIED_MONGO,{auth:{username:match[1],password:match[2]},authSource:'admin',directConnection:true,retryWrites:false,

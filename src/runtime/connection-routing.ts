@@ -14,13 +14,17 @@ export const tokenPath=oidc+'token';
 export const revocationPath=oidc+'revoke';
 export const introspectionPath=oidc+'token/introspect';
 export function validCallback(s:string){return /^https:\/\/chatgpt\.com\/connector\/oauth\/[A-Za-z0-9_-]+$/.test(s);}
-export type ConnectionMode='status'|'drafts'|'publication'|'media';
+export type ConnectionMode='status'|'drafts'|'publication'|'media'|'multimedia';
 export function isRetainedMediaGrant(scope:string|null){return typeof scope==='string'&&scope.split(' ').length===2&&validMediaScopeString(scope);}
 function allowedScope(scope:string|null,mode:ConnectionMode,fileProbe=false,compatibility=false){
   // Probe accepts existing OAuth grants, never publication operations.
   if(fileProbe&&mode!=='status')return false;
   if(fileProbe)mode='publication';
   if(mode==='media')return validMediaScopeString(scope);
+  if(mode==='multimedia'){
+    const s=scope?.split(' ')??[];
+    return s.includes('social:read')&&new Set(s).size===s.length&&s.every(x=>['social:read','social:draft','social:apply',MEDIA_SCOPE].includes(x))&&(!s.includes('social:apply')||s.includes('social:draft'));
+  }
   if(compatibility&&!fileProbe&&isRetainedMediaGrant(scope))return true;
   if(scope==='social:read')return true;
   if(mode==='status'||scope===null)return false;
@@ -31,7 +35,7 @@ function allowedScope(scope:string|null,mode:ConnectionMode,fileProbe=false,comp
 export function authorizationMetadata(mode:ConnectionMode='status',fileProbe=false,compatibility=false){
   if(fileProbe&&mode!=='status')throw Error('invalid probe mode');
   return {issuer,authorization_endpoint:origin+authorizationPath,token_endpoint:origin+tokenPath,
-    revocation_endpoint:origin+revocationPath,scopes_supported:mode==='media'?[...MEDIA_SCOPES]:[...(mode==='publication'||fileProbe?['social:read','social:draft','social:apply']:mode==='drafts'?['social:read','social:draft']:['social:read']),...(compatibility&&!fileProbe?[MEDIA_SCOPE]:[])],
+    revocation_endpoint:origin+revocationPath,scopes_supported:mode==='media'?[...MEDIA_SCOPES]:[...(mode==='publication'||mode==='multimedia'||fileProbe?['social:read','social:draft','social:apply']:mode==='drafts'?['social:read','social:draft']:['social:read']),...((mode==='multimedia'||compatibility&&!fileProbe)?[MEDIA_SCOPE]:[])],
     response_types_supported:['code'],grant_types_supported:['authorization_code','refresh_token'],
     token_endpoint_auth_methods_supported:['client_secret_basic'],
     revocation_endpoint_auth_methods_supported:['client_secret_basic'],code_challenge_methods_supported:['S256']};

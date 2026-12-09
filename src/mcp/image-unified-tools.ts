@@ -12,8 +12,7 @@ type Media=Parameters<typeof registerMediaIngestionTool>[1];
 type Dependencies=Readonly<{authorize:()=>Promise<ImageExecutionAccess>;review:Omit<Review,'authorize'>;
   execution:Omit<Execution,'authorize'>;ingest:(input:Parameters<Media>[0],authorize:()=>Promise<ImageExecutionAccess>)=>ReturnType<Media>;
   mediaChallenge:string}>;
-export function buildUnifiedImageServer(d:Dependencies){
-  const server=new McpServer({name:'kairoseth-social-media-manager-multimedia',version:'0.1.0'},{maxToolInputElements:64});
+export function registerUnifiedImageTools(server:McpServer,d:Dependencies){
   async function access(){
     const a=await d.authorize(),c=a.context,s=a.scopes;
     if(c.actorId!=='smm-owner'||c.workspaceId!=='smm-owner-workspace'||c.channel!=='mcp'||
@@ -37,5 +36,8 @@ export function buildUnifiedImageServer(d:Dependencies){
   });
   registerImageReviewTools(server,{...d.review,authorize:reviewAccess});
   registerImageExecutionTools(server,{...d.execution,authorize:executionAccess});
-  return server;
+}
+export function buildUnifiedImageServer(d:Dependencies){
+  const server=new McpServer({name:'kairoseth-social-media-manager-multimedia',version:'0.1.0'},{maxToolInputElements:64});
+  registerUnifiedImageTools(server,d);return server;
 }

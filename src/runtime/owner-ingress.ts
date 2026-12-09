@@ -2,16 +2,17 @@
 // Owner web transport adapter. Caller must enforce exact Host and trusted TLS ingress.
 import type { IncomingMessage,ServerResponse } from 'node:http';
 import type { OwnerWeb } from './owner-web.ts';
+import type { OwnerImageWeb } from './owner-image-web.ts';
 export function stripOwnerCookie(value:string|undefined){
   if(!value)return undefined;
-  const kept=value.split(';').map(s=>s.trim()).filter(s=>s&&!/^__Host-smm-(?:image-)?owner\s*=/.test(s));
+  const kept=value.split(';').map(s=>s.trim()).filter(s=>s&&!/^__Host-smm-(?:image-execution-|image-)?owner\s*=/.test(s));
   return kept.length?kept.join('; '):undefined;
 }
 export function isOwnerRoute(method:string,url:string){
   return method==='GET'&&url.startsWith('/owner/review?')||
     method==='POST'&&(url==='/owner/login'||url==='/owner/approve');
 }
-export async function dispatchOwner(req:IncomingMessage,res:ServerResponse,web:Pick<OwnerWeb,'handle'>){
+export async function dispatchOwner(req:IncomingMessage,res:ServerResponse,web:Pick<OwnerWeb,'handle'>|Pick<OwnerImageWeb,'handle'>){
   const reject=(status:number)=>{res.writeHead(status,{'content-type':'text/plain; charset=utf-8','cache-control':'no-store','x-content-type-options':'nosniff'});res.end('Solicitud no válida');};
   const seen=new Set<string>();
   const sensitive=new Set(['host','origin','cookie','content-type','content-length','transfer-encoding','authorization']);
