@@ -10,7 +10,7 @@ import { linkedInScopes } from '../src/providers/linkedin-identity.ts';
 import { createAssetPilotBinding,claimAssetPilot,assetPilotDirectory,type AssetPilotSlot } from '../src/storage/image-asset-pilot-journal.ts';
 import { ASSET_PILOT_FIXTURE_SHA256 } from '../src/providers/linkedin-image-asset-pilot.ts';
 import { readOwnerEnrollment } from '../src/providers/linkedin-enrollment-reader.ts';
-import { runImageReadinessCandidate,runVersionedImageReadinessCandidate,classifyReadinessError } from '../src/providers/linkedin-image-readiness.ts';
+import { runImageReadinessCandidate,runVersionedImageReadinessCandidate,classifyReadinessError,inspectVerifiedIssuedReadiness } from '../src/providers/linkedin-image-readiness.ts';
 const now=1700000000000,clock=()=>now,creds={clientId:'fixture-app',clientSecret:'fixture-secret',accessToken:'fixture-token'};
 const member={subject:'fixture-member',displayName:'Fixture Owner',expiresAt:now/1000+3600,scopes:linkedInScopes};
 const image='urn:li:image:READINESS_FIXTURE',owner='urn:li:person:'+member.subject;
@@ -79,7 +79,7 @@ test('versioned readiness requires exact prior 400, consumes one new claim and e
       },clock);
       assert.equal(prior.httpStatus,400);
     }
-    const input={...pins,sourceCommit:'b'.repeat(40)},previous=join(parent,'image-readiness-01');
+    const input={...pins,sourceCommit:'feb69c50a891abd6da83d76cfd61c67e43a7b60a'},previous=join(parent,'image-readiness-01');
     const before=scenario==='missing-predecessor'?null:await Promise.all((await readdir(previous)).sort().map(n=>readFile(join(previous,n))));
     calls.length=0;
     const run=()=>runVersionedImageReadinessCandidate(input,async x=>{assert.equal(x.mode,'versioned-202610-diagnostic');assert.ok(x.confirmation.startsWith('READINESS-02 GET '));return x.confirmation;},()=>async(url,init)=>{
@@ -93,6 +93,10 @@ test('versioned readiness requires exact prior 400, consumes one new claim and e
     const r=await run();
     assert.equal(r.diagnostic,scenario==='available'?'IMAGE_AVAILABLE':scenario==='denied'?'GET_PERMISSION_DENIED':scenario==='version'?'GET_VERSION_RELATED_ERROR':'GET_BAD_REQUEST');
     assert.equal(r.publicationEnabled,false);assert.equal(r.readinessVerified,scenario==='available');
+    if(scenario==='available'){
+      const e=await inspectVerifiedIssuedReadiness(root,clock);
+      assert.equal(e.image,image);assert.equal(e.historicalAvailableAt,now);assert.equal(calls.length,3);
+    }else await assert.rejects(inspectVerifiedIssuedReadiness(root,clock));
     const dir=join(parent,'image-readiness-02');
     for(const n of await readdir(dir)){
       const data=await readFile(join(dir,n),'utf8');

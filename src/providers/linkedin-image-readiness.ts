@@ -62,8 +62,8 @@ export async function runVersionedImageReadinessCandidate(input:Input,confirm:Co
 // All previous records must be intact and match the actual accepted upload.
 // v1 digest did not persist the source pins separately; the reviewed v1 source
 // and runtime are fixed here, so recompute against the exact old claim expiry.
-async function predecessor(c:Awaited<ReturnType<typeof context>>){
-  const dir=join(c.parent,'image-readiness-01'),st=await lstat(dir);
+async function readReadinessRecords(dir:string){
+  const st=await lstat(dir);
   if(!st.isDirectory()||st.uid!==process.getuid?.()||(st.mode&0o7777)!==0o700||await realpath(dir)!==dir)throw Error('unsafe predecessor');
   const names=(await readdir(dir)).sort();
   if(names.join(',')!=='01-claim.json,02-get-started.json,03-outcome.json')throw Error('predecessor inventory denied');
@@ -76,7 +76,10 @@ async function predecessor(c:Awaited<ReturnType<typeof context>>){
       if(!v||typeof v!=='object'||Array.isArray(v))throw Error('record shape');return v as Record<string,unknown>;
     }finally{await f.close();}
   }
-  const a=await record(names[0]),b=await record(names[1]),d=await record(names[2]);
+  return {a:await record(names[0]),b:await record(names[1]),d:await record(names[2])};
+}
+async function predecessor(c:Awaited<ReturnType<typeof context>>){
+  const {a,b,d}=await readReadinessRecords(join(c.parent,'image-readiness-01'));
   const exact=(v:Record<string,unknown>,keys:string)=>Object.keys(v).sort().join(',')===keys;
   const time=(v:unknown):v is number=>typeof v==='number'&&Number.isSafeInteger(v)&&v>0;
   if(!exact(a,'at,bindingDigest,expiresAt,mode,schema')||!exact(b,'at,bindingDigest,schema')||!exact(d,'at,bindingDigest,receipt,schema')||
@@ -89,6 +92,28 @@ async function predecessor(c:Awaited<ReturnType<typeof context>>){
   const v=rec as Record<string,unknown>;
   if(!exact(v,'diagnostic,httpStatus,imageGetAttempted,publicationEnabled,readinessVerified,retryAllowed,state')||v.state!=='unknown'||v.httpStatus!==400||v.diagnostic!=='GET_NON_SUCCESS'||v.imageGetAttempted!==true||v.readinessVerified!==false||v.publicationEnabled!==false||v.retryAllowed!==false)throw Error('prior HTTP 400 required');
   return digest([a,b,d]);
+}
+
+// Historical evidence only. A successful past GET is NOT fresh availability
+// and cannot authorize a post. Recompute the v2 digest against its exact pins.
+export async function inspectVerifiedIssuedReadiness(root:string,now=Date.now){
+  const c=await context(root,now,'02');
+  const prior=await predecessor(c);
+  const {a,b,d}=await readReadinessRecords(c.dir);
+  const exact=(v:Record<string,unknown>,keys:string)=>Object.keys(v).sort().join(',')===keys;
+  const time=(v:unknown):v is number=>typeof v==='number'&&Number.isSafeInteger(v)&&v>0;
+  if(!exact(a,'at,bindingDigest,expiresAt,mode,schema')||!exact(b,'at,bindingDigest,schema')||!exact(d,'at,bindingDigest,receipt,schema')||
+    a.schema!==schema02||b.schema!==schema02||d.schema!==schema02||a.mode!==mode02||!time(a.at)||!time(a.expiresAt)||!time(b.at)||!time(d.at)||
+    a.at<c.binding.uploadedAt||a.at>=a.expiresAt||b.at<a.at||b.at>=a.expiresAt||d.at<b.at||d.at>now())throw Error('readiness evidence invalid');
+  const expected=digest([schema02,mode02,c.binding.hash,c.binding.image,c.e.accountId,'feb69c50a891abd6da83d76cfd61c67e43a7b60a','33a44002e9325102d5c6b62ded489d780fa5de598991538bc3c83187718ce48f',a.expiresAt,prior]);
+  if(a.bindingDigest!==expected||b.bindingDigest!==expected||d.bindingDigest!==expected)throw Error('readiness evidence binding denied');
+  const rec=d.receipt;
+  if(!rec||typeof rec!=='object'||Array.isArray(rec))throw Error('readiness receipt denied');
+  const v=rec as Record<string,unknown>;
+  if(!exact(v,'diagnostic,httpStatus,imageGetAttempted,publicationEnabled,readinessVerified,retryAllowed,state')||v.state!=='available'||v.httpStatus!==200||
+    v.diagnostic!=='IMAGE_AVAILABLE'||v.imageGetAttempted!==true||v.readinessVerified!==true||v.publicationEnabled!==false||v.retryAllowed!==false)throw Error('verified readiness required');
+  return Object.freeze({accountId:c.e.accountId,image:c.binding.image,uploadHash:c.binding.hash,uploadedAt:c.binding.uploadedAt,
+    evidenceDigest:digest([prior,a,b,d]),historicalAvailableAt:d.at});
 }
 // Only fixed categories leave this function. Never return arbitrary messages,
 // service error codes, response body, identifiers or download URLs.
