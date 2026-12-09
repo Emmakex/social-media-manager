@@ -7,26 +7,47 @@ import { dirname,join,resolve,basename,isAbsolute } from 'node:path';
 import { createHash } from 'node:crypto';
 
 const schema='rest-image-asset-pilot-v1';
+const diagnosticSchema='rest-image-asset-pilot-diagnostic-02-v1';
+export type AssetPilotSlot='original'|'diagnostic-02';
+export function assetPilotDirectory(slot:AssetPilotSlot){
+  if(slot==='original')return 'image-asset-pilot';
+  if(slot==='diagnostic-02')return 'image-asset-pilot-diagnostic-02';
+  throw Error('unknown pilot slot');
+}
+function schemaForSlot(slot:AssetPilotSlot){return assetPilotDirectory(slot)==='image-asset-pilot'?schema:diagnosticSchema;}
+const diagnosticCodes=[
+  'CAPABILITY_URL_INVALID','CAPABILITY_EXPIRY_INVALID','CAPABILITY_EXPIRED','CAPABILITY_ORIGIN_DENIED',
+  'CAPABILITY_URL_NONCANONICAL','CAPABILITY_PATH_DENIED','CAPABILITY_SYNC_DENIED',
+  'INITIAL_IDENTITY','INITIAL_TIME','INITIAL_JOURNAL','REGISTRATION_REQUEST','REGISTRATION_REJECTED',
+  'REGISTRATION_UNCONFIRMED','REGISTRATION_RESPONSE','REGISTERED_JOURNAL','POST_REGISTER_TIME',
+  'FIRST_UPLOAD_VALIDATION','SECOND_IDENTITY','POST_IDENTITY_TIME','FINAL_UPLOAD_VALIDATION',
+  'UPLOAD_JOURNAL','FINAL_UPLOAD_TIME','UPLOAD_REQUEST','UPLOAD_REJECTED','UPLOAD_UNCONFIRMED',
+  'UPLOAD_ACCEPTED_UNVERIFIED','OUTCOME_JOURNAL'
+] as const;
+export type AssetPilotDiagnostic=typeof diagnosticCodes[number];
+function validDiagnostic(value:unknown):value is AssetPilotDiagnostic{
+  return typeof value==='string'&&(diagnosticCodes as readonly string[]).includes(value);
+}
 const hex=/^[a-f0-9]{64}$/;
 const urn=/^urn:li:image:[A-Za-z0-9_-]{1,128}$/;
 const version='202610';
 const files=['01-claim.json','02-initializing.json','03-registered.json','04-uploading.json','05-outcome.json'];
 type State='uploaded-unverified'|'failed'|'unknown';
-type Binding=Readonly<{schema:typeof schema;version:typeof version;accountId:string;imageSha256:string;expiresAt:number;hash:string}>;
-type Event={schema:typeof schema;hash:string;at:number;stage:'claimed'|'initializing'|'registered'|'uploading'|'outcome';image?:string;state?:State};
+type Binding=Readonly<{schema:typeof schema|typeof diagnosticSchema;version:typeof version;accountId:string;imageSha256:string;expiresAt:number;hash:string}>;
+type Event={schema:typeof schema|typeof diagnosticSchema;hash:string;at:number;stage:'claimed'|'initializing'|'registered'|'uploading'|'outcome';image?:string;state?:State;diagnostic?:AssetPilotDiagnostic};
 function positive(n:unknown):n is number{return typeof n==='number'&&Number.isSafeInteger(n)&&n>0;}
 function object(v:unknown){if(!v||typeof v!=='object'||Array.isArray(v))throw Error('invalid journal object');return v as Record<string,unknown>;}
 function exact(v:Record<string,unknown>,keys:string[]){if(Object.keys(v).length!==keys.length||keys.some(k=>!Object.hasOwn(v,k)))throw Error('invalid journal fields');}
 function hashBinding(v:Omit<Binding,'hash'>){return createHash('sha256').update(JSON.stringify([v.schema,v.version,v.accountId,v.imageSha256,v.expiresAt])).digest('hex');}
-export function createAssetPilotBinding(accountId:string,imageSha256:string,expiresAt:number):Binding{
+export function createAssetPilotBinding(accountId:string,imageSha256:string,expiresAt:number,slot:AssetPilotSlot='original'):Binding{
   if(!/^linkedin-personal:[a-f0-9]{64}$/.test(accountId)||!hex.test(imageSha256)||!positive(expiresAt))throw Error('invalid pilot binding');
-  const v={schema,version,accountId,imageSha256,expiresAt} as const;
+  const v={schema:schemaForSlot(slot),version,accountId,imageSha256,expiresAt} as const;
   return Object.freeze({...v,hash:hashBinding(v)});
 }
 function parseBinding(raw:unknown):Binding{
   const v=object(raw);exact(v,['schema','version','accountId','imageSha256','expiresAt','hash']);
-  if(v.schema!==schema||v.version!==version||typeof v.accountId!=='string'||typeof v.imageSha256!=='string'||!positive(v.expiresAt))throw Error('invalid binding');
-  const b=createAssetPilotBinding(v.accountId,v.imageSha256,v.expiresAt);
+  if((v.schema!==schema&&v.schema!==diagnosticSchema)||v.version!==version||typeof v.accountId!=='string'||typeof v.imageSha256!=='string'||!positive(v.expiresAt))throw Error('invalid binding');
+  const b=createAssetPilotBinding(v.accountId,v.imageSha256,v.expiresAt,v.schema===diagnosticSchema?'diagnostic-02':'original');
   if(v.hash!==b.hash)throw Error('binding digest mismatch');return b;
 }
 async function privateDir(dir:string){
@@ -52,12 +73,13 @@ async function read(dir:string,name:string){
 }
 function event(raw:unknown,b:Binding,stage:Event['stage'],last:number,priorImage?:string):Event{
   const v=object(raw);
-  exact(v,['schema','hash','at','stage',...(stage==='registered'||stage==='uploading'||(stage==='outcome'&&priorImage)?['image']:[]),...(stage==='outcome'?['state']:[])]);
-  if(v.schema!==schema||v.hash!==b.hash||v.stage!==stage||!positive(v.at)||v.at<last)throw Error('invalid pilot event');
+  exact(v,['schema','hash','at','stage',...(stage==='registered'||stage==='uploading'||(stage==='outcome'&&priorImage)?['image']:[]),...(stage==='outcome'?['state',...(b.schema===diagnosticSchema?['diagnostic']:[])]:[])]);
+  if(v.schema!==b.schema||v.hash!==b.hash||v.stage!==stage||!positive(v.at)||v.at<last)throw Error('invalid pilot event');
   if(stage==='registered'||stage==='uploading'||(stage==='outcome'&&priorImage)){
     if(typeof v.image!=='string'||!urn.test(v.image)||(priorImage&&v.image!==priorImage))throw Error('invalid pilot image binding');
   }
-  if(stage==='outcome'&&!['uploaded-unverified','failed','unknown'].includes(String(v.state)))throw Error('invalid outcome');
+  if(stage==='outcome'&&(!['uploaded-unverified','failed','unknown'].includes(String(v.state))||
+    (b.schema===diagnosticSchema&&!validDiagnostic(v.diagnostic))))throw Error('invalid outcome');
   return v as Event;
 }
 async function inspect(dir:string){
@@ -66,8 +88,9 @@ async function inspect(dir:string){
   if(names.some(n=>!files.includes(n))||!names.includes(files[0]))throw Error('unexpected journal inventory');
   const claim=object(await read(dir,files[0]));exact(claim,['binding','at']);
   const b=parseBinding(claim.binding);
+  if(basename(dir)!==assetPilotDirectory(b.schema===diagnosticSchema?'diagnostic-02':'original'))throw Error('journal slot mismatch');
   if(!positive(claim.at)||claim.at>=b.expiresAt)throw Error('invalid claim time');
-  let last=claim.at,stage:Event['stage']='claimed',image:string|undefined,state:State|undefined;
+  let last=claim.at,stage:Event['stage']='claimed',image:string|undefined,state:State|undefined,diagnostic:AssetPilotDiagnostic|undefined;
   const phases=['initializing','registered','uploading'] as const;
   for(let i=0;i<phases.length;i++){
     if(!names.includes(files[i+1])){
@@ -82,19 +105,30 @@ async function inspect(dir:string){
   if(names.includes(files[4])){
     const e=event(await read(dir,files[4]),b,'outcome',last,image);
     if(e.state==='uploaded-unverified'&&stage!=='uploading')throw Error('missing upload stage');
-    last=e.at;stage=e.stage;state=e.state;
+    last=e.at;stage=e.stage;state=e.state;diagnostic=e.diagnostic;
   }
-  return {binding:b,last,stage,image,state};
+  return {binding:b,last,stage,image,state,diagnostic,uploadStarted:names.includes(files[3])};
 }
 export async function inspectAssetPilotJournal(dir:string){
   const r=await inspect(dir);
   return Object.freeze({hash:r.binding.hash,stage:r.stage,image:r.image??null,state:r.state??'unknown',
-    readinessVerified:false,publicationEnabled:false,reconciliationRequired:r.state!=='failed'||r.image!==undefined,retryAllowed:false});
+    readinessVerified:false,publicationEnabled:false,reconciliationRequired:r.state!=='failed'||r.image!==undefined,retryAllowed:false,
+    ...(r.diagnostic?{diagnostic:r.diagnostic}:{})});
+}
+// The only second slot is conditional on the original intact terminal claim
+// for the same owner/fixture, with a known image and no upload transition.
+export async function assertDiagnosticPilotPredecessor(parent:string,accountId:string,imageSha256:string){
+  await privateDir(parent);
+  const old=await inspect(join(parent,assetPilotDirectory('original')));
+  if(old.binding.schema!==schema||old.binding.accountId!==accountId||old.binding.imageSha256!==imageSha256||
+    old.stage!=='outcome'||old.state!=='unknown'||!old.image||old.uploadStarted)
+    throw Error('original pre-upload outcome required');
 }
 export async function claimAssetPilot(dir:string,raw:Binding,confirmedHash:string,now:number){
   const b=parseBinding(raw);
-  if(b.hash!==confirmedHash||!positive(now)||now>=b.expiresAt||basename(dir)!=='image-asset-pilot')throw Error('pilot confirmation rejected');
+  if(b.hash!==confirmedHash||!positive(now)||now>=b.expiresAt||basename(dir)!==assetPilotDirectory(b.schema===diagnosticSchema?'diagnostic-02':'original'))throw Error('pilot confirmation rejected');
   const parent=dirname(dir);await privateDir(parent);
+  if(b.schema===diagnosticSchema)await assertDiagnosticPilotPredecessor(parent,b.accountId,b.imageSha256);
   // One directory per owner-local fixture, permanently retained; no overwrite.
   await mkdir(dir,{mode:0o700});await sync(parent);
   await persist(dir,files[0],{binding:b,at:now});
@@ -110,11 +144,13 @@ export async function claimAssetPilot(dir:string,raw:Binding,confirmedHash:strin
     async initializing(at:number){await once(()=>advance('claimed','initializing',at));},
     async registered(image:string,at:number){await once(()=>advance('initializing','registered',at,image));},
     async uploading(at:number){await once(()=>advance('registered','uploading',at));},
-    async finish(state:State,at:number){return once(async()=>{
+    async finish(state:State,at:number,diagnostic?:AssetPilotDiagnostic){return once(async()=>{
       const r=await inspect(dir);
       if(r.binding.hash!==b.hash||r.stage==='outcome'||!positive(at)||at<r.last||
         !['uploaded-unverified','failed','unknown'].includes(state)||(state==='uploaded-unverified'&&r.stage!=='uploading'))throw Error('invalid pilot outcome');
-      await persist(dir,files[4],{schema,hash:b.hash,stage:'outcome',at,...(r.image?{image:r.image}:{}),state});
+      if(b.schema===diagnosticSchema&&!validDiagnostic(diagnostic))throw Error('fixed diagnostic required');
+      await persist(dir,files[4],{schema:b.schema,hash:b.hash,stage:'outcome',at,...(r.image?{image:r.image}:{}),state,
+        ...(b.schema===diagnosticSchema?{diagnostic}:{})});
       const receipt=await inspectAssetPilotJournal(dir);blocked=true;return receipt;
     });}
   });
@@ -124,6 +160,6 @@ export async function claimAssetPilot(dir:string,raw:Binding,confirmedHash:strin
     const image=newImage??r.image;
     if((next==='registered'||next==='uploading')&&(!image||!urn.test(image)))throw Error('invalid registered image');
     const index=next==='initializing'?1:next==='registered'?2:3;
-    await persist(dir,files[index],{schema,hash:b.hash,stage:next,at,...(image?{image}:{})});
+    await persist(dir,files[index],{schema:b.schema,hash:b.hash,stage:next,at,...(image?{image}:{})});
   }
 }

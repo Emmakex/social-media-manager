@@ -84,3 +84,22 @@ test('corrupt, unexpected, missing or symlinked journal events fail closed witho
     await assert.rejects(claimAssetPilot(dir,binding,binding.hash,now+2));
   });
 });
+
+test('diagnostic slot denies different account, image or original upload and requires bounded outcome code',async()=>{
+  for(const kind of ['account','image','upload','incomplete','invalid-code'] as const)await fixture(async dir=>{
+    const second=join(dir,'..','image-asset-pilot-diagnostic-02');
+    const original=await claimAssetPilot(dir,binding,binding.hash,now);
+    await original.initializing(now+1);await original.registered(image,now+2);
+    if(kind==='upload')await original.uploading(now+3);
+    if(kind!=='incomplete')await original.finish('unknown',now+4);
+    const b=createAssetPilotBinding(kind==='account'?'linkedin-personal:'+'d'.repeat(64):binding.accountId,
+      kind==='image'?'e'.repeat(64):binding.imageSha256,binding.expiresAt,'diagnostic-02');
+    if(kind!=='invalid-code'){
+      await assert.rejects(claimAssetPilot(second,b,b.hash,now+5));return;
+    }
+    const h=await claimAssetPilot(second,b,b.hash,now+5);
+    await assert.rejects(h.finish('unknown',now+6));
+    await assert.rejects(h.finish('unknown',now+7,'INITIAL_TIME'));
+    assert.equal((await inspectAssetPilotJournal(second)).stage,'claimed');
+  });
+});

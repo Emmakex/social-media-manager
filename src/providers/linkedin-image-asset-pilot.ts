@@ -8,8 +8,8 @@ import { join,isAbsolute,resolve } from 'node:path';
 import { readOwnerEnrollment,reverifyOwnerEnrollment } from './linkedin-enrollment-reader.ts';
 import { parseImagePlan,imagePlanHash } from '../core/linkedin-image-plan.ts';
 import { REST_IMAGE_CONTRACT_VERSION,prepareRestImageInitializeCandidate,prepareRestImageUploadCandidate,
-  classifyRestImageUploadObservation,ImageCapabilityError,type ImageCapabilityDiagnostic } from './linkedin-rest-image-contract.ts';
-import { createAssetPilotBinding,claimAssetPilot } from '../storage/image-asset-pilot-journal.ts';
+  classifyRestImageUploadObservation,ImageCapabilityError } from './linkedin-rest-image-contract.ts';
+import { createAssetPilotBinding,claimAssetPilot,assetPilotDirectory,assertDiagnosticPilotPredecessor,type AssetPilotSlot,type AssetPilotDiagnostic } from '../storage/image-asset-pilot-journal.ts';
 
 // Deterministically generated 256x256 RGB checkerboard; fully decoded during
 // fixture preparation, only IHDR/IDAT/IEND, no personal data or metadata.
@@ -24,17 +24,12 @@ const introspection='https://www.linkedin.com/oauth/v2/introspectToken';
 const userinfo='https://api.linkedin.com/v2/userinfo';
 const rejected=[400,401,403,404,413,415,422];
 type State='uploaded-unverified'|'failed'|'unknown';
-type Diagnostic=ImageCapabilityDiagnostic|'INITIAL_IDENTITY'|'INITIAL_TIME'|'INITIAL_JOURNAL'|
-  'REGISTRATION_REQUEST'|'REGISTRATION_REJECTED'|'REGISTRATION_UNCONFIRMED'|'REGISTRATION_RESPONSE'|
-  'REGISTERED_JOURNAL'|'POST_REGISTER_TIME'|'FIRST_UPLOAD_VALIDATION'|'SECOND_IDENTITY'|
-  'POST_IDENTITY_TIME'|'FINAL_UPLOAD_VALIDATION'|'UPLOAD_JOURNAL'|'FINAL_UPLOAD_TIME'|
-  'UPLOAD_REQUEST'|'UPLOAD_REJECTED'|'UPLOAD_UNCONFIRMED'|'UPLOAD_ACCEPTED_UNVERIFIED'|'OUTCOME_JOURNAL';
 type Enrollment=Awaited<ReturnType<typeof readOwnerEnrollment>>;
 function fresh(expiresAt:number,now:number){
   if(!Number.isSafeInteger(now)||now<=0||!Number.isSafeInteger(expiresAt)||expiresAt<=now||expiresAt-now>900000)
     throw Error('pilot expiry rejected');
 }
-async function paths(root:string){
+async function paths(root:string,slot:AssetPilotSlot='original'){
   if(typeof process.getuid!=='function'||!isAbsolute(root)||resolve(root)!==root||await realpath(root)!==root)
     throw Error('unsafe owner root');
   const st=await lstat(root);
@@ -43,7 +38,7 @@ async function paths(root:string){
   const p=await lstat(parent);
   if(!p.isDirectory()||p.uid!==process.getuid()||(p.mode&0o7777)!==0o700||await realpath(parent)!==parent)
     throw Error('unsafe pilot parent');
-  return {vault:join(root,'.smm-linkedin-personal'),dir:join(parent,'image-asset-pilot')};
+  return {vault:join(root,'.smm-linkedin-personal'),parent,dir:join(parent,assetPilotDirectory(slot))};
 }
 function liveTime(e:Enrollment,expiresAt:number,now:number){
   fresh(expiresAt,now);
@@ -84,23 +79,24 @@ function imageFrom(raw:unknown){
 }
 // Preparation is local-only. A separately reviewed interactive operator wrapper
 // must display the binding and obtain independent exact-hash confirmation.
-export async function prepareLinkedInAssetPilotCandidate(root:string,expiresAt:number,now=Date.now){
+export async function prepareLinkedInAssetPilotCandidate(root:string,expiresAt:number,now=Date.now,slot:AssetPilotSlot='original'){
   const at=now();fresh(expiresAt,at);fixture();
-  const p=await paths(root),e=await readOwnerEnrollment(p.vault,now);
+  const p=await paths(root,slot),e=await readOwnerEnrollment(p.vault,now);
+  if(slot==='diagnostic-02')await assertDiagnosticPilotPredecessor(p.parent,e.accountId,ASSET_PILOT_FIXTURE_SHA256);
   liveTime(e,expiresAt,now());
-  return createAssetPilotBinding(e.accountId,ASSET_PILOT_FIXTURE_SHA256,expiresAt);
+  return createAssetPilotBinding(e.accountId,ASSET_PILOT_FIXTURE_SHA256,expiresAt,slot);
 }
 export async function runLinkedInAssetPilotCandidate(input:{
-  root:string;expiresAt:number;confirmedHash:string
+  root:string;expiresAt:number;confirmedHash:string;slot?:AssetPilotSlot
 },send:typeof fetch,now=Date.now){
   // The trusted caller supplies the transport explicitly. This module is never
   // called from MCP, the production runtime, or a CLI in this increment.
   if(typeof send!=='function')throw Error('explicit transport required');
-  const {root,expiresAt,confirmedHash}=input;
+  const {root,expiresAt,confirmedHash,slot='original'}=input;
   fresh(expiresAt,now());
-  const {vault,dir}=await paths(root);
+  const {vault,dir}=await paths(root,slot);
   const e=await readOwnerEnrollment(vault,now);
-  const bytes=fixture(),binding=createAssetPilotBinding(e.accountId,ASSET_PILOT_FIXTURE_SHA256,expiresAt);
+  const bytes=fixture(),binding=createAssetPilotBinding(e.accountId,ASSET_PILOT_FIXTURE_SHA256,expiresAt,slot);
   const identity=Object.freeze({clientId:e.credentials.clientId,subject:e.subject});
   const plan=parseImagePlan({schema:'linkedin-single-image-v1',workspaceId:'smm-owner-workspace',
     draftId:'42345678-1234-4234-8234-123456789abc',planId:'52345678-1234-4234-8234-123456789abc',
@@ -112,7 +108,7 @@ export async function runLinkedInAssetPilotCandidate(input:{
   const init=prepareRestImageInitializeCandidate(base,now());
   const journal=await claimAssetPilot(dir,binding,confirmedHash,now());
   let knownImage:string|null=null;
-  let diagnostic:Diagnostic='INITIAL_TIME';
+  let diagnostic:AssetPilotDiagnostic='INITIAL_TIME';
   async function execute():Promise<State>{
     liveTime(e,expiresAt,now());
     diagnostic='INITIAL_IDENTITY';
@@ -171,7 +167,7 @@ export async function runLinkedInAssetPilotCandidate(input:{
   }
   let state:State;
   try{state=await execute();}catch(e){state='unknown';if(e instanceof ImageCapabilityError)diagnostic=e.code;}
-  try{return Object.freeze({...await journal.finish(state,now()),journalConfirmed:true as const,diagnostic});}
+  try{return Object.freeze({...await journal.finish(state,now(),diagnostic),journalConfirmed:true as const,diagnostic});}
   catch{return Object.freeze({hash:binding.hash,stage:'unknown' as const,image:knownImage,state:'unknown' as const,
     readinessVerified:false,publicationEnabled:false,reconciliationRequired:true,retryAllowed:false,diagnostic:'OUTCOME_JOURNAL' as const,journalConfirmed:false as const});}
 }

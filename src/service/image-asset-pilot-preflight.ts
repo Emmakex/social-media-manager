@@ -3,19 +3,19 @@
 import { lstat,realpath,mkdir } from 'node:fs/promises';
 import { join,isAbsolute,resolve } from 'node:path';
 import { prepareLinkedInAssetPilotCandidate } from '../providers/linkedin-image-asset-pilot.ts';
-import { inspectAssetPilotJournal } from '../storage/image-asset-pilot-journal.ts';
+import { inspectAssetPilotJournal,assetPilotDirectory,type AssetPilotSlot } from '../storage/image-asset-pilot-journal.ts';
 async function statIfPresent(path:string){
   try{return await lstat(path);}
   catch(e){if((e as NodeJS.ErrnoException).code==='ENOENT')return null;throw e;}
 }
-async function ownerRoot(root:string){
+async function ownerRoot(root:string,slot:AssetPilotSlot='original'){
   if(typeof process.getuid!=='function'||!isAbsolute(root)||resolve(root)!==root||await realpath(root)!==root)
     throw Error('unsafe owner root');
   const st=await lstat(root);
   if(!st.isDirectory()||st.uid!==process.getuid()||(st.mode&0o022)!==0)
     throw Error('unsafe owner root');
   const parent=join(root,'.smm-linkedin-image-pilot');
-  return {parent,dir:join(parent,'image-asset-pilot')};
+  return {parent,dir:join(parent,assetPilotDirectory(slot))};
 }
 async function validParent(parent:string){
   const s=await statIfPresent(parent);
@@ -24,18 +24,18 @@ async function validParent(parent:string){
     throw Error('unsafe pilot parent');
   return true;
 }
-export async function inspectOwnerAssetPilot(root:string){
-  const {parent,dir}=await ownerRoot(root);
+export async function inspectOwnerAssetPilot(root:string,slot:AssetPilotSlot='original'){
+  const {parent,dir}=await ownerRoot(root,slot);
   if(!await validParent(parent)||!await statIfPresent(dir))
     return Object.freeze({state:'not-started',claimPresent:false,publicationEnabled:false,liveExecutionEnabled:false});
   // No repair or deletion on corrupt, incomplete or suspicious journal.
   const r=await inspectAssetPilotJournal(dir);
   return Object.freeze({state:r.state,stage:r.stage,hash:r.hash,claimPresent:true,
     imageIdRecorded:r.image!==null,readinessVerified:false,reconciliationRequired:r.reconciliationRequired,
-    retryAllowed:false,publicationEnabled:false,liveExecutionEnabled:false});
+    retryAllowed:false,publicationEnabled:false,liveExecutionEnabled:false,...(r.diagnostic?{diagnostic:r.diagnostic}:{})});
 }
-export async function prepareOwnerAssetPilot(root:string,now=Date.now){
-  const {parent,dir}=await ownerRoot(root);
+export async function prepareOwnerAssetPilot(root:string,now=Date.now,slot:AssetPilotSlot='original'){
+  const {parent,dir}=await ownerRoot(root,slot);
   if(!await validParent(parent)){
     try{await mkdir(parent,{mode:0o700});}
     catch(e){if((e as NodeJS.ErrnoException).code!=='EEXIST')throw e;}
@@ -43,7 +43,7 @@ export async function prepareOwnerAssetPilot(root:string,now=Date.now){
   }
   if(await statIfPresent(dir))throw Error('existing claim must be preserved');
   const expiresAt=now()+600000;
-  const b=await prepareLinkedInAssetPilotCandidate(root,expiresAt,now);
+  const b=await prepareLinkedInAssetPilotCandidate(root,expiresAt,now,slot);
   if(await statIfPresent(dir))throw Error('existing claim must be preserved');
   // Do not export the bound account identifier, vault location, token or subject.
   return Object.freeze({schema:'asset-pilot-preflight-v1',hash:b.hash,imageSha256:b.imageSha256,
