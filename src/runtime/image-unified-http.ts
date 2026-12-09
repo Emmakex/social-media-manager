@@ -25,7 +25,7 @@ export async function startUnifiedImageHttp(boundary:Boundary,port=0){
     boundary.metadataUrl!=='https://'+IMAGE_UNIFIED_HOST+IMAGE_UNIFIED_METADATA||
     boundary.metadata().resource!==IMAGE_UNIFIED_RESOURCE)throw Error('invalid multimedia HTTP configuration');
   let stopping=false;
-  const server=createServer({maxHeaderSize:16384,requestTimeout:10000,headersTimeout:5000},(req,res)=>{
+  const server=createServer({maxHeaderSize:16384,requestTimeout:10000},(req,res)=>{
     const active=()=>!stopping&&!res.destroyed&&!req.aborted;
     void (async()=>{
       if(!active()||req.socket.remoteAddress!=='127.0.0.1'||req.headers.host!==IMAGE_UNIFIED_HOST){reply(res,403,{error:'Forbidden'});return;}
@@ -80,6 +80,7 @@ export async function startUnifiedImageHttp(boundary:Boundary,port=0){
       catch{if(active()&&!res.headersSent)reply(res,500,{error:'Multimedia operation unavailable or uncertain'});else if(!res.writableEnded&&!res.destroyed)res.end();close();}
     })().catch(()=>{if(active()&&!res.headersSent)reply(res,500,{error:'Multimedia operation unavailable or uncertain'});else if(!res.writableEnded&&!res.destroyed)res.end();});
   });
+  server.headersTimeout=5000;
   server.maxConnections=32;
   await new Promise<void>((ok,fail)=>{server.once('error',fail);server.listen(port,'127.0.0.1',()=>{server.off('error',fail);ok();});});
   const address=server.address();if(!address||typeof address==='string')throw Error('multimedia bind failed');

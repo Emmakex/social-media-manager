@@ -27,7 +27,7 @@ test('dedicated loopback transport isolates browser consent, OAuth tool calls an
       return {draftId,planId,state:'authorized',expiresAt:now+60000,publicationPerformed:false};
     }
   },IMAGE_UNIFIED_ORIGIN);
-  const h=await startUnifiedImageHttp({...policy,ownerWeb:r=>ownerWeb.handle(r),async createServer(header,isActive=()=>true){
+  const h=await startUnifiedImageHttp({...policy,ownerWeb:r=>ownerWeb.handle(r),async createServer(header,isActive:()=>boolean=()=>true){
     const mcp=new McpServer({name:'unified-http-fixture',version:'1.0.0'});
     mcp.registerTool('social_apply_image_publish',{inputSchema:z.strictObject({draftId:z.string(),planId:z.string(),hash:z.string()})},async()=>{
       if(!isActive()||!(await policy.authorize(header,'social_apply_image_publish')).ok||grants!==1)throw Error('not authorized');

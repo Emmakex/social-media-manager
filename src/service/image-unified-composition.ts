@@ -44,7 +44,7 @@ export async function createUnifiedImageComposition(d:Dependencies){
   let closed=false;
   return Object.freeze({
     metadata:policy.metadata,metadataUrl:policy.metadataUrl,authorize:policy.authorize,
-    async createServer(header:string|undefined,isActive=()=>true){
+    async createServer(header:string|undefined,isActive:()=>boolean=()=>true){
       if(closed||!isActive()||!(await policy.authorize(header)).ok||!isActive())throw Error('unified authorization denied');
       return buildUnifiedImageServer({
         authorize:async()=>{
