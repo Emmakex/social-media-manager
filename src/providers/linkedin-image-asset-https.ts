@@ -199,6 +199,12 @@ export function createAssetPilotLoopbackLabTransport(port:number,ca:Buffer,now=D
 // alternate route, redirects, proxy or retry. Legacy GET header hypothesis:
 // Rest.li 2.0, deliberately no LinkedIn-Version. Identity POST is introspection.
 export function createImageReadinessHttpsTransport(image:string):typeof fetch{
+  return createReadinessRequestPolicy(image,false);
+}
+export function createVersionedImageReadinessHttpsTransport(image:string):typeof fetch{
+  return createReadinessRequestPolicy(image,true);
+}
+function createReadinessRequestPolicy(image:string,versioned:boolean):typeof fetch{
   if(!/^urn:li:image:[A-Za-z0-9_-]{1,128}$/.test(image))throw Error('invalid image');
   const target='https://api.linkedin.com/rest/images/'+encodeURIComponent(image);
   let index=0,closed=false,active=false,bearer='';
@@ -211,7 +217,7 @@ export function createImageReadinessHttpsTransport(image:string):typeof fetch{
       if(!step||input!==step[0]||init?.method!==step[1]||init.redirect!=='error'||init.cache!=='no-store'||
         !(init.signal instanceof AbortSignal)||init.signal.aborted)throw Error('read sequence denied');
       const h=new Headers(init.headers);
-      const keys=index===0?['accept','content-type']:index===1?['accept','authorization']:['accept','authorization','x-restli-protocol-version'];
+      const keys=index===0?['accept','content-type']:index===1?['accept','authorization']:['accept','authorization','x-restli-protocol-version',...(versioned?['linkedin-version']:[])];
       if([...h.keys()].length!==keys.length||keys.some(k=>!h.has(k))||h.get('accept')!=='application/json')throw Error('read headers denied');
       let body=Buffer.alloc(0);
       if(index===0){
@@ -221,7 +227,7 @@ export function createImageReadinessHttpsTransport(image:string):typeof fetch{
           !/^[A-Za-z0-9._~+\/-]+=*$/.test(p.get('token')??''))throw Error('introspection fields denied');
         bearer='Bearer '+p.get('token');body=Buffer.from(init.body);
       }else if(!bearer||h.get('authorization')!==bearer||init.body!=null||
-        (index===2&&h.get('x-restli-protocol-version')!=='2.0.0'))throw Error('read authorization denied');
+        (index===2&&(h.get('x-restli-protocol-version')!=='2.0.0'||(versioned&&h.get('linkedin-version')!=='202610'))))throw Error('read authorization denied');
       const current=index++;
       const r=await exchangeHttps({url:step[0],method:step[1],headers:Object.freeze(Object.fromEntries(h.entries())),body,signal:init.signal,timeoutMs:10000});
       if(current===2||r.status!==200)closed=true;

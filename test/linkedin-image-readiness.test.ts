@@ -10,7 +10,7 @@ import { linkedInScopes } from '../src/providers/linkedin-identity.ts';
 import { createAssetPilotBinding,claimAssetPilot,assetPilotDirectory,type AssetPilotSlot } from '../src/storage/image-asset-pilot-journal.ts';
 import { ASSET_PILOT_FIXTURE_SHA256 } from '../src/providers/linkedin-image-asset-pilot.ts';
 import { readOwnerEnrollment } from '../src/providers/linkedin-enrollment-reader.ts';
-import { runImageReadinessCandidate } from '../src/providers/linkedin-image-readiness.ts';
+import { runImageReadinessCandidate,runVersionedImageReadinessCandidate,classifyReadinessError } from '../src/providers/linkedin-image-readiness.ts';
 const now=1700000000000,clock=()=>now,creds={clientId:'fixture-app',clientSecret:'fixture-secret',accessToken:'fixture-token'};
 const member={subject:'fixture-member',displayName:'Fixture Owner',expiresAt:now/1000+3600,scopes:linkedInScopes};
 const image='urn:li:image:READINESS_FIXTURE',owner='urn:li:person:'+member.subject;
@@ -64,4 +64,44 @@ test('readiness checks one exact issued image, retains all uploads, redacts resp
     await assert.rejects(runImageReadinessCandidate(input,async x=>x.confirmation,()=>send,clock));
     assert.equal(calls.length,scenario==='revoked'?1:3);
   });
+});
+
+test('versioned readiness requires exact prior 400, consumes one new claim and emits only fixed categories',async()=>{
+  for(const scenario of ['available','denied','version','bad-request','missing-predecessor','wrong-pin'] as const)await fixture(async(root,parent)=>{
+    const calls:string[]=[];
+    const identity=(n:number)=>n===1?Response.json({active:true,auth_type:'3L',client_id:creds.clientId,expires_at:member.expiresAt,scope:linkedInScopes.join(',')}):Response.json({sub:member.subject,name:member.displayName});
+    const pins={root,sourceCommit:'5571081a41cf8eb75cdf1db87c51fddf00d270c0',runtimeSha256:'33a44002e9325102d5c6b62ded489d780fa5de598991538bc3c83187718ce48f'};
+    if(scenario!=='missing-predecessor'){
+      const prior=await runImageReadinessCandidate(scenario==='wrong-pin'?{...pins,sourceCommit:'a'.repeat(40)}:pins,async x=>x.confirmation,()=>async(url,init)=>{
+        calls.push(String(url));if(calls.length<3)return identity(calls.length);
+        assert.equal(new Headers(init?.headers).get('linkedin-version'),null);
+        return new Response(null,{status:400});
+      },clock);
+      assert.equal(prior.httpStatus,400);
+    }
+    const input={...pins,sourceCommit:'b'.repeat(40)},previous=join(parent,'image-readiness-01');
+    const before=scenario==='missing-predecessor'?null:await Promise.all((await readdir(previous)).sort().map(n=>readFile(join(previous,n))));
+    calls.length=0;
+    const run=()=>runVersionedImageReadinessCandidate(input,async x=>{assert.equal(x.mode,'versioned-202610-diagnostic');assert.ok(x.confirmation.startsWith('READINESS-02 GET '));return x.confirmation;},()=>async(url,init)=>{
+      calls.push(String(url));if(calls.length<3)return identity(calls.length);
+      assert.equal(url,'https://api.linkedin.com/rest/images/'+encodeURIComponent(image));
+      const h=new Headers(init?.headers);assert.equal(h.get('linkedin-version'),'202610');assert.equal(h.get('x-restli-protocol-version'),'2.0.0');assert.equal(init?.method,'GET');
+      if(scenario==='available')return Response.json({id:image,owner,status:'AVAILABLE',downloadUrl:'https://example.invalid/private-secret'});
+      return Response.json({code:scenario==='version'?'VERSION_NOT_SUPPORTED':'PRIVATE_RAW_CODE',message:'private-secret '+image},{status:scenario==='denied'?403:400});
+    },clock);
+    if(scenario==='missing-predecessor'||scenario==='wrong-pin'){await assert.rejects(run());assert.equal(calls.length,0);return;}
+    const r=await run();
+    assert.equal(r.diagnostic,scenario==='available'?'IMAGE_AVAILABLE':scenario==='denied'?'GET_PERMISSION_DENIED':scenario==='version'?'GET_VERSION_RELATED_ERROR':'GET_BAD_REQUEST');
+    assert.equal(r.publicationEnabled,false);assert.equal(r.readinessVerified,scenario==='available');
+    const dir=join(parent,'image-readiness-02');
+    for(const n of await readdir(dir)){
+      const data=await readFile(join(dir,n),'utf8');
+      for(const secret of [image,owner,creds.accessToken,'private-secret','PRIVATE_RAW_CODE','VERSION_NOT_SUPPORTED'])assert.ok(!data.includes(secret));
+    }
+    assert.deepEqual(await Promise.all((await readdir(previous)).sort().map(n=>readFile(join(previous,n)))),before);
+    await assert.rejects(run());assert.equal(calls.length,3);
+  });
+  assert.equal(classifyReadinessError(429,null),'GET_RATE_LIMITED');
+  assert.equal(classifyReadinessError(503,null),'GET_PROVIDER_ERROR');
+  assert.equal(classifyReadinessError(400,{message:'LinkedIn-Version is required'}),'GET_VERSION_RELATED_ERROR');
 });
