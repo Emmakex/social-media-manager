@@ -1,0 +1,67 @@
+// Copyright (c) 2026 Eduardo Yauri. All rights reserved.
+// Synthetic owner and closed request fixtures only.
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { mkdtemp,mkdir,chmod,readFile,readdir,rm } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { saveOwnerEnrollment } from '../src/providers/linkedin-vault.ts';
+import { linkedInScopes } from '../src/providers/linkedin-identity.ts';
+import { createAssetPilotBinding,claimAssetPilot,assetPilotDirectory,type AssetPilotSlot } from '../src/storage/image-asset-pilot-journal.ts';
+import { ASSET_PILOT_FIXTURE_SHA256 } from '../src/providers/linkedin-image-asset-pilot.ts';
+import { readOwnerEnrollment } from '../src/providers/linkedin-enrollment-reader.ts';
+import { runImageReadinessCandidate } from '../src/providers/linkedin-image-readiness.ts';
+const now=1700000000000,clock=()=>now,creds={clientId:'fixture-app',clientSecret:'fixture-secret',accessToken:'fixture-token'};
+const member={subject:'fixture-member',displayName:'Fixture Owner',expiresAt:now/1000+3600,scopes:linkedInScopes};
+const image='urn:li:image:READINESS_FIXTURE',owner='urn:li:person:'+member.subject;
+async function fixture(fn:(root:string,parent:string)=>Promise<void>){
+  const root=await mkdtemp(join(tmpdir(),'smm-readiness-'));
+  try{
+    await chmod(root,0o700);
+    const parent=join(root,'.smm-linkedin-image-pilot'),vault=join(root,'.smm-linkedin-personal');
+    await mkdir(parent,{mode:0o700});await saveOwnerEnrollment(vault,creds,member);
+    const e=await readOwnerEnrollment(vault,clock);
+    const slots=['original','diagnostic-02','compatibility-03','issued-04'] as const;
+    for(const slot of slots){
+      const b=createAssetPilotBinding(e.accountId,ASSET_PILOT_FIXTURE_SHA256,now+60000,slot);
+      const h=await claimAssetPilot(join(parent,assetPilotDirectory(slot)),b,b.hash,now-10000);
+      await h.initializing(now-9000);await h.registered(slot==='issued-04'?image:'urn:li:image:OLD_'+slot,now-8000);
+      if(slot==='issued-04'){await h.uploading(now-7000);await h.finish('uploaded-unverified',now-6000,'UPLOAD_ACCEPTED_UNVERIFIED');}
+      else await h.finish('unknown',now-6000,slot==='diagnostic-02'?'CAPABILITY_PATH_DENIED':slot==='compatibility-03'?'PATH_SEGMENT_COUNT_DENIED':undefined);
+    }
+    await fn(root,parent);
+  }finally{await rm(root,{recursive:true,force:true});}
+}
+test('readiness checks one exact issued image, retains all uploads, redacts response and never retries',async()=>{
+  for(const scenario of ['available','pending','denied','wrong-owner','wrong-image','revoked','socket'] as const)await fixture(async(root,parent)=>{
+    const calls:string[]=[];
+    const send:typeof fetch=async(url,init)=>{
+      assert.equal(init?.redirect,'error');assert.equal(init?.cache,'no-store');
+      calls.push(String(url));
+      if(calls.length===1)return Response.json({active:scenario!=='revoked',auth_type:'3L',client_id:creds.clientId,expires_at:member.expiresAt,scope:linkedInScopes.join(',')});
+      if(calls.length===2)return Response.json({sub:member.subject,name:member.displayName});
+      assert.equal(url,'https://api.linkedin.com/rest/images/'+encodeURIComponent(image));assert.equal(init?.method,'GET');
+      const h=new Headers(init?.headers);assert.equal(h.get('linkedin-version'),null);assert.equal(h.get('x-restli-protocol-version'),'2.0.0');assert.equal(h.get('authorization'),'Bearer '+creds.accessToken);
+      if(scenario==='socket')throw Error('private response');
+      if(scenario==='denied')return new Response(null,{status:403});
+      return Response.json({id:scenario==='wrong-image'?'urn:li:image:OTHER':image,owner:scenario==='wrong-owner'?'urn:li:person:OTHER':owner,status:scenario==='pending'?'PROCESSING':'AVAILABLE',downloadUrl:'https://example.invalid/private-secret'});
+    };
+    const snapshot=async()=>Promise.all((['original','diagnostic-02','compatibility-03','issued-04'] as AssetPilotSlot[]).map(async slot=>{
+      const dir=join(parent,assetPilotDirectory(slot));return Promise.all((await readdir(dir)).sort().map(n=>readFile(join(dir,n))));
+    }));
+    const before=await snapshot(),input={root,sourceCommit:'a'.repeat(40),runtimeSha256:'b'.repeat(64)};
+    await assert.rejects(runImageReadinessCandidate(input,async()=>'',()=>send,clock));assert.equal(calls.length,0);
+    const r=await runImageReadinessCandidate(input,async x=>x.confirmation,()=>send,clock);
+    assert.equal(r.state,scenario==='available'?'available':scenario==='pending'?'pending':scenario==='denied'?'denied':'unknown');
+    assert.equal(r.readinessVerified,scenario==='available');assert.equal(r.publicationEnabled,false);assert.equal(r.retryAllowed,false);
+    assert.equal(calls.length,scenario==='revoked'?1:3);
+    const dir=join(parent,'image-readiness-01');
+    for(const n of await readdir(dir)){
+      const data=await readFile(join(dir,n),'utf8');
+      for(const secret of [image,owner,creds.accessToken,creds.clientSecret,'private-secret'])assert.ok(!data.includes(secret));
+    }
+    assert.deepEqual(await snapshot(),before);
+    await assert.rejects(runImageReadinessCandidate(input,async x=>x.confirmation,()=>send,clock));
+    assert.equal(calls.length,scenario==='revoked'?1:3);
+  });
+});

@@ -190,3 +190,14 @@ export async function claimAssetPilot(dir:string,raw:Binding,confirmedHash:strin
     await persist(dir,files[index],{schema:b.schema,hash:b.hash,stage:next,at,...(image?{image}:{})});
   }
 }
+
+// Internal read-only binding for the separately authorized readiness check.
+// Do not expose the account or image identifier to MCP or terminal output.
+export async function readIssuedUploadBinding(parent:string,accountId:string,imageSha256:string){
+  await assertDiagnosticPilotPredecessor(parent,accountId,imageSha256,'issued-04');
+  const r=await inspect(join(parent,assetPilotDirectory('issued-04')));
+  if(r.binding.schema!==issuedSchema||r.binding.accountId!==accountId||r.binding.imageSha256!==imageSha256||
+    r.stage!=='outcome'||r.state!=='uploaded-unverified'||r.diagnostic!=='UPLOAD_ACCEPTED_UNVERIFIED'||!r.uploadStarted||!r.image)
+    throw Error('accepted issued upload required');
+  return Object.freeze({image:r.image,hash:r.binding.hash,uploadedAt:r.last});
+}

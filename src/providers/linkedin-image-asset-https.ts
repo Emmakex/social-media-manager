@@ -194,3 +194,41 @@ export function createAssetPilotLoopbackLabTransport(port:number,ca:Buffer,now=D
     return exchangeHttps({...r,url:local.href},certificate);
   },now,mode==='issued-capability'?parseProviderIssuedImageCapability:parseRestImageInitialization);
 }
+
+// Dedicated three-step read-only exchange. No caller-supplied host, CA,
+// alternate route, redirects, proxy or retry. Legacy GET header hypothesis:
+// Rest.li 2.0, deliberately no LinkedIn-Version. Identity POST is introspection.
+export function createImageReadinessHttpsTransport(image:string):typeof fetch{
+  if(!/^urn:li:image:[A-Za-z0-9_-]{1,128}$/.test(image))throw Error('invalid image');
+  const target='https://api.linkedin.com/rest/images/'+encodeURIComponent(image);
+  let index=0,closed=false,active=false,bearer='';
+  const steps=[[introspection,'POST'],[userinfo,'GET'],[target,'GET']] as const;
+  return async(input,init)=>{
+    if(closed||active)throw Error('read transport unavailable');
+    active=true;
+    try{
+      const step=steps[index];
+      if(!step||input!==step[0]||init?.method!==step[1]||init.redirect!=='error'||init.cache!=='no-store'||
+        !(init.signal instanceof AbortSignal)||init.signal.aborted)throw Error('read sequence denied');
+      const h=new Headers(init.headers);
+      const keys=index===0?['accept','content-type']:index===1?['accept','authorization']:['accept','authorization','x-restli-protocol-version'];
+      if([...h.keys()].length!==keys.length||keys.some(k=>!h.has(k))||h.get('accept')!=='application/json')throw Error('read headers denied');
+      let body=Buffer.alloc(0);
+      if(index===0){
+        if(h.get('content-type')!=='application/x-www-form-urlencoded'||typeof init.body!=='string'||init.body.length>16384)throw Error('introspection denied');
+        const p=new URLSearchParams(init.body);
+        if([...p.keys()].sort().join(',')!=='client_id,client_secret,token'||!p.get('client_id')||!p.get('client_secret')||
+          !/^[A-Za-z0-9._~+\/-]+=*$/.test(p.get('token')??''))throw Error('introspection fields denied');
+        bearer='Bearer '+p.get('token');body=Buffer.from(init.body);
+      }else if(!bearer||h.get('authorization')!==bearer||init.body!=null||
+        (index===2&&h.get('x-restli-protocol-version')!=='2.0.0'))throw Error('read authorization denied');
+      const current=index++;
+      const r=await exchangeHttps({url:step[0],method:step[1],headers:Object.freeze(Object.fromEntries(h.entries())),body,signal:init.signal,timeoutMs:10000});
+      if(current===2||r.status!==200)closed=true;
+      if(r.status<200||r.status>599||r.body.length>limit)throw Error('invalid read response');
+      const empty=[204,205,304].includes(r.status);
+      if(empty&&r.body.length)throw Error('invalid empty response');
+      return new Response(empty?null:new Uint8Array(r.body),{status:r.status,headers:r.contentType?{'content-type':r.contentType}:{}});
+    }catch{closed=true;throw Error('read transport stopped');}finally{active=false;}
+  };
+}
