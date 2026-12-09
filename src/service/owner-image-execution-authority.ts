@@ -47,8 +47,9 @@ function checkedGrant(g:GrantRecord|null,p:ImagePlan,h:string,r:ImageReviewRecor
     !Number.isSafeInteger(g.issuedAt)||g.issuedAt<r.approvedAt||g.issuedAt>now||
     !Number.isSafeInteger(g.expiresAt)||g.expiresAt<=now||g.expiresAt>p.expiresAt||g.expiresAt-g.issuedAt>600000)throw Error('execution grant unavailable');
   // Return only exact grant fields, no Mongo metadata or arbitrary extra keys.
-  const {_id,...grant}=g;void _id;
-  return Object.freeze(grant);
+  return Object.freeze({schema:g.schema,grantId:g.grantId,epoch:g.epoch,approvedBy:g.approvedBy,
+    workspaceId:g.workspaceId,draftId:g.draftId,planId:g.planId,accountId:g.accountId,hash:g.hash,
+    imageSha256:g.imageSha256,version:g.version,issuedAt:g.issuedAt,expiresAt:g.expiresAt});
 }
 export function createOwnerImageExecutionAuthority(d:Dependencies){
   const now=d.now??Date.now;
