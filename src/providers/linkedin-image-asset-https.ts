@@ -3,6 +3,9 @@
 // No fetch/redirect/proxy/retry layer, no Posts, GET image, refresh or deletion.
 import { request as httpsRequest } from 'node:https';
 import { createHash } from 'node:crypto';
+import { createApprovedImageSequence } from './linkedin-approved-image-sequence.ts';
+import { verifyLinkedInMember,parseCredentials,type Credentials } from './linkedin-identity.ts';
+import { parseImagePlan,assertApprovedImagePlan,type ImagePlan } from '../core/linkedin-image-plan.ts';
 import { hostname, networkInterfaces } from 'node:os';
 import { ASSET_PILOT_FIXTURE_SHA256 } from './linkedin-image-asset-pilot.ts';
 import { parseRestImageInitialization,parseProviderIssuedImageCapability,classifyRestImageAvailability } from './linkedin-rest-image-contract.ts';
@@ -301,4 +304,113 @@ export function createIssuedPostRequestPolicy(target:PostTarget,exchange:Exchang
 }
 export function createIssuedPostHttpsTransport(target:PostTarget):typeof fetch{
   return createIssuedPostRequestPolicy(target,exchangeHttps);
+}
+
+// General plan-bound session. No generic fetch, caller-selected endpoint or
+// alternative CA exposed to the coordinator. Synthetic exchange injection is
+// a test seam only. The real factory always uses private direct HTTPS.
+type ApprovedTarget=Readonly<{plan:ImagePlan;approvedHash:string;bytes:Uint8Array;
+  enrollment:Readonly<{credentials:Credentials;subject:string;accountId:string;expiresAt:number}>;expiresAt:number}>;
+type ContractRequest=Readonly<{url:string;method:'POST'|'PUT'|'GET';headers:Readonly<Record<string,string>>;body?:string|Uint8Array}>;
+export function createApprovedImageSessionPolicy(raw:ApprovedTarget,exchange:Exchange,now=Date.now){
+  const plan=parseImagePlan(raw.plan),approvedHash=raw.approvedHash,bytes=Buffer.from(raw.bytes),expiresAt=raw.expiresAt;
+  const enrollment=Object.freeze({...raw.enrollment,credentials:Object.freeze(parseCredentials(raw.enrollment.credentials))});
+  const identity={subject:enrollment.subject,clientId:enrollment.credentials.clientId};
+  if(plan.accountId!==enrollment.accountId||!Number.isSafeInteger(expiresAt)||expiresAt>plan.expiresAt||expiresAt<=now()||
+    expiresAt-now()>600000||!Number.isSafeInteger(enrollment.expiresAt))throw Error('session target denied');
+  const sequence=createApprovedImageSequence({plan,approvedHash,bytes,identity},now);
+  let busy=false,closed=false,verifiedFor:string|null=null;
+  const bearer='Bearer '+enrollment.credentials.accessToken;
+  function gate(){
+    assertApprovedImagePlan(plan,approvedHash,bytes,now());
+    if(now()>=expiresAt||enrollment.expiresAt<=Math.floor(now()/1000)+60)throw Error('session expired');
+  }
+  async function exclusive<T>(fn:()=>Promise<T>):Promise<T>{
+    if(busy||closed)throw Error('session unavailable');busy=true;
+    try{gate();return await fn();}catch{closed=true;throw Error('approved image session stopped');}finally{busy=false;}
+  }
+  async function wire(url:string,method:WireRequest['method'],headers:Readonly<Record<string,string>>,body:Buffer,signal:AbortSignal){
+    gate();if(signal.aborted)throw Error('request expired');
+    const r=await exchange({url,method,headers,body,signal,timeoutMs:method==='PUT'?15000:10000});
+    if(!Number.isInteger(r.status)||r.status<200||r.status>599||r.body.length>limit)throw Error('response denied');
+    return r;
+  }
+  function parse(r:WireReply){
+    if(!/^application\/json(?:\s*;|$)/i.test(r.contentType??''))throw Error('response type denied');
+    return JSON.parse(new TextDecoder('utf-8',{fatal:true}).decode(r.body)) as unknown;
+  }
+  async function send(request:ContractRequest){
+    // Request derives only from the closed sequence above, never from tool input.
+    const headers=Object.freeze({...request.headers,authorization:bearer,...(request.method==='PUT'?{}:{accept:'application/json'})});
+    const body=typeof request.body==='string'?Buffer.from(request.body):request.body?Buffer.from(request.body):Buffer.alloc(0);
+    return wire(request.url,request.method,headers,body,AbortSignal.timeout(request.method==='PUT'?15000:10000));
+  }
+  function requireVerified(stage:string){
+    if(sequence.state()!==stage||verifiedFor!==stage)throw Error('identity gate denied');
+    verifiedFor=null;
+  }
+  return Object.freeze({
+    async verifyIdentity(){return exclusive(async()=>{
+      const state=sequence.state();
+      if(!['new','registered','uploaded'].includes(state)||verifiedFor!==null)throw Error('identity sequence denied');
+      let index=0;
+      const verified=await verifyLinkedInMember(enrollment.credentials,async(url,init)=>{
+        const expected=index===0?[introspection,'POST']:index===1?[userinfo,'GET']:null;
+        if(!expected||url!==expected[0]||init?.method!==expected[1]||init.redirect!=='error'||init.cache!=='no-store'||
+          !(init.signal instanceof AbortSignal)||init.signal.aborted)throw Error('identity request denied');
+        const h=new Headers(init.headers);
+        if(h.get('accept')!=='application/json'||[...h.keys()].length!==2)throw Error('identity headers denied');
+        let body=Buffer.alloc(0);
+        if(index===0){
+          const expectedBody=new URLSearchParams({client_id:enrollment.credentials.clientId,client_secret:enrollment.credentials.clientSecret,token:enrollment.credentials.accessToken}).toString();
+          if(h.get('content-type')!=='application/x-www-form-urlencoded'||init.body!==expectedBody)throw Error('identity form denied');
+          body=Buffer.from(expectedBody);
+        }else if(h.get('authorization')!==bearer||init.body!=null)throw Error('identity bearer denied');
+        index++;
+        const r=await wire(expected[0],expected[1] as WireRequest['method'],Object.freeze(Object.fromEntries(h.entries())),body,init.signal);
+        const empty=[204,205,304].includes(r.status);
+        if(empty&&r.body.length)throw Error('invalid empty response');
+        return new Response(empty?null:new Uint8Array(r.body),{status:r.status,headers:r.contentType?{'content-type':r.contentType}:{}});
+      },now);
+      gate();
+      if(index!==2||verified.subject!==enrollment.subject||verified.expiresAt!==enrollment.expiresAt)throw Error('identity changed');
+      verifiedFor=state;
+    });},
+    async register(){return exclusive(async()=>{
+      requireVerified('new');
+      const r=await send(sequence.initialize());
+      if(r.status!==200){closed=true;return Object.freeze({state:'unknown' as const,image:null});}
+      let image:string|null=null;
+      try{
+        const body=parse(r);
+        const candidate=(body as {value?:{image?:unknown}}|null)?.value?.image;
+        if(typeof candidate==='string'&&/^urn:li:image:[A-Za-z0-9_-]{1,128}$/.test(candidate))image=candidate;
+        const cap=sequence.observeRegistration({status:r.status,redirected:false,body});
+        return Object.freeze({state:'registered' as const,image:cap.image});
+      }catch{closed=true;return Object.freeze({state:'unknown' as const,image});}
+    });},
+    async upload(){return exclusive(async()=>{
+      requireVerified('registered');
+      const r=await send(sequence.upload());
+      if(r.status!==201){closed=true;return false;}
+      sequence.observeUpload({status:r.status,redirected:false,body:null});return true;
+    });},
+    async availability(){return exclusive(async()=>{
+      requireVerified('uploaded');
+      const r=await send(sequence.checkAvailability());
+      if(r.status!==200){closed=true;return false;}
+      try{sequence.observeAvailability({status:r.status,redirected:false,body:parse(r)});return true;}
+      catch{closed=true;return false;}
+    });},
+    async post(){return exclusive(async()=>{
+      // Same freshly verified identity used for the immediately preceding GET.
+      // The sequence independently enforces the 30s readiness bound.
+      const request=sequence.post();closed=true;
+      const r=await send(request);
+      return sequence.observePost({status:r.status,redirected:false,body:null,restliId:r.restliId??null});
+    });}
+  });
+}
+export function createApprovedImageHttpsSession(target:ApprovedTarget){
+  return createApprovedImageSessionPolicy(target,exchangeHttps);
 }
