@@ -247,3 +247,49 @@ test('diagnostic slot requires original pre-upload claim and preserves both jour
   assert.ok(outcome.includes('CAPABILITY_ORIGIN_DENIED'));
   for(const secret of [...Object.values(credentials),url,'evil.example'])assert.ok(!outcome.includes(secret));
 }));
+
+test('compatibility owner flow retains both journals and persists precise denial or one successful PUT',async()=>{
+  for(const kind of ['path-denied','success'] as const)await fixture(async(root,dir)=>{
+    const {runConfirmedOwnerAssetPilot}=await import('../src/service/image-asset-pilot-confirmation.ts');
+    const second=join(root,'.smm-linkedin-image-pilot','image-asset-pilot-diagnostic-02');
+    const third=join(root,'.smm-linkedin-image-pilot','image-asset-pilot-compatibility-03');
+    const t=fake(third,'success');
+    const b1=await prepareLinkedInAssetPilotCandidate(root,expiresAt,t.clock);
+    const h1=await claimAssetPilot(dir,b1,b1.hash,start);
+    await h1.initializing(start+1);await h1.registered('urn:li:image:ORIGINAL_FIXTURE',start+2);
+    await h1.finish('unknown',start+3);
+    const b2=await prepareLinkedInAssetPilotCandidate(root,expiresAt,t.clock,'diagnostic-02');
+    const h2=await claimAssetPilot(second,b2,b2.hash,start+4);
+    await h2.initializing(start+5);await h2.registered('urn:li:image:SECOND_FIXTURE',start+6);
+    await h2.finish('unknown',start+7,'CAPABILITY_PATH_DENIED');
+    const names1=await readdir(dir),names2=await readdir(second);
+    const before1=await Promise.all(names1.map(n=>readFile(join(dir,n))));
+    const before2=await Promise.all(names2.map(n=>readFile(join(second,n))));
+    const send:typeof fetch=async(u,init)=>{
+      const response=await t.send(u,init);
+      if(kind==='path-denied'&&u===initialize){
+        const body=await response.json();
+        body.value.uploadUrl=body.value.uploadUrl.replace('/uploaded-image/','/unreviewed-artifact/');
+        return Response.json(body);
+      }
+      return response;
+    };
+    const pins={root,sourceCommit:'a'.repeat(40),runtimeSha256:'b'.repeat(64),slot:'compatibility-03' as const};
+    const receipt=await runConfirmedOwnerAssetPilot(pins,async review=>{
+      assert.ok(review.confirmation.startsWith('COMPATIBILITY-03 UPLOAD '));
+      return review.confirmation;
+    },()=>send,t.clock);
+    assert.equal(receipt.diagnostic,kind==='success'?'UPLOAD_ACCEPTED_UNVERIFIED':'PATH_ARTIFACT_DENIED');
+    assert.equal(receipt.state,kind==='success'?'uploaded-unverified':'unknown');
+    assert.equal(receipt.journalConfirmed,true);
+    assert.equal(receipt.publicationEnabled,false);assert.equal(receipt.readinessVerified,false);
+    assert.equal((await inspectAssetPilotJournal(third)).diagnostic,receipt.diagnostic);
+    assert.deepEqual(t.calls,kind==='success'?['introspect','userinfo','initialize','introspect','userinfo','upload']:['introspect','userinfo','initialize']);
+    assert.deepEqual(await readdir(dir),names1);assert.deepEqual(await readdir(second),names2);
+    assert.deepEqual(await Promise.all(names1.map(n=>readFile(join(dir,n)))),before1);
+    assert.deepEqual(await Promise.all(names2.map(n=>readFile(join(second,n)))),before2);
+    await assert.rejects(runConfirmedOwnerAssetPilot(pins,async()=>{throw Error('must not prompt');},()=>send,t.clock));
+    const outcome=await readFile(join(third,'05-outcome.json'),'utf8');
+    assert.ok(!outcome.includes('unreviewed-artifact'));assert.ok(!outcome.includes(url));
+  });
+});
