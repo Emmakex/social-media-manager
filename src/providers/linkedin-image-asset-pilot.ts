@@ -82,7 +82,7 @@ function imageFrom(raw:unknown){
 export async function prepareLinkedInAssetPilotCandidate(root:string,expiresAt:number,now=Date.now,slot:AssetPilotSlot='original'){
   const at=now();fresh(expiresAt,at);fixture();
   const p=await paths(root,slot),e=await readOwnerEnrollment(p.vault,now);
-  if(slot==='diagnostic-02')await assertDiagnosticPilotPredecessor(p.parent,e.accountId,ASSET_PILOT_FIXTURE_SHA256);
+  if(slot!=='original')await assertDiagnosticPilotPredecessor(p.parent,e.accountId,ASSET_PILOT_FIXTURE_SHA256,slot);
   liveTime(e,expiresAt,now());
   return createAssetPilotBinding(e.accountId,ASSET_PILOT_FIXTURE_SHA256,expiresAt,slot);
 }
@@ -166,7 +166,7 @@ export async function runLinkedInAssetPilotCandidate(input:{
     return observed;
   }
   let state:State;
-  try{state=await execute();}catch(e){state='unknown';if(e instanceof ImageCapabilityError)diagnostic=e.code;}
+  try{state=await execute();}catch(e){state='unknown';if(e instanceof ImageCapabilityError)diagnostic=slot==='compatibility-03'&&e.pathShape?e.pathShape:e.code;}
   try{return Object.freeze({...await journal.finish(state,now(),diagnostic),journalConfirmed:true as const,diagnostic});}
   catch{return Object.freeze({hash:binding.hash,stage:'unknown' as const,image:knownImage,state:'unknown' as const,
     readinessVerified:false,publicationEnabled:false,reconciliationRequired:true,retryAllowed:false,diagnostic:'OUTCOME_JOURNAL' as const,journalConfirmed:false as const});}

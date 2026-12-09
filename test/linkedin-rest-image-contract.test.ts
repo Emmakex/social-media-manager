@@ -184,3 +184,17 @@ test('feedshare image capability accepts only the exact returned HTTPS URL bound
     alternate+'#fragment',alternate.replace('/0?','/0/../0?')
   ])assert.throws(()=>parseRestImageInitialization({value:{...base,uploadUrl:candidate}},now));
 });
+
+test('path shape diagnostics disclose only fixed categories and never relax rejection',()=>{
+  const base=registration().value;
+  const cases=[
+    [uploadUrl.replace('/dms-uploads/','/other-prefix/'),'PATH_PREFIX_DENIED'],
+    [uploadUrl.replace('/0?','/0/extra?'),'PATH_SEGMENT_COUNT_DENIED'],
+    [uploadUrl.replace('CI_IMAGE_1','OTHER'),'PATH_ID_MISMATCH'],
+    [uploadUrl.replace('uploaded-image','unreviewed-artifact'),'PATH_ARTIFACT_DENIED'],
+    [uploadUrl.replace('/0?','/1?'),'PATH_INDEX_DENIED']
+  ] as const;
+  for(const [value,shape] of cases)assert.throws(
+    ()=>parseRestImageInitialization({value:{...base,uploadUrl:value}},now),
+    e=>e instanceof ImageCapabilityError&&e.code==='CAPABILITY_PATH_DENIED'&&e.pathShape===shape&&e.message==='CAPABILITY_PATH_DENIED');
+});

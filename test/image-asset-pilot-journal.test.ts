@@ -103,3 +103,33 @@ test('diagnostic slot denies different account, image or original upload and req
     assert.equal((await inspectAssetPilotJournal(second)).stage,'claimed');
   });
 });
+
+test('compatibility slot requires both retained predecessor outcomes and can be claimed only once',async()=>{
+  for(const kind of ['missing','wrong-code','success'] as const)await fixture(async dir=>{
+    const second=join(dir,'..','image-asset-pilot-diagnostic-02');
+    const third=join(dir,'..','image-asset-pilot-compatibility-03');
+    const first=await claimAssetPilot(dir,binding,binding.hash,now);
+    await first.initializing(now+1);await first.registered(image,now+2);await first.finish('unknown',now+3);
+    const b2=createAssetPilotBinding(binding.accountId,binding.imageSha256,binding.expiresAt,'diagnostic-02');
+    const b3=createAssetPilotBinding(binding.accountId,binding.imageSha256,binding.expiresAt,'compatibility-03');
+    assert.notEqual(b2.hash,b3.hash);
+    await assert.rejects(claimAssetPilot(third,b3,b3.hash,now+4));
+    if(kind==='missing')return;
+    const h=await claimAssetPilot(second,b2,b2.hash,now+5);
+    await h.initializing(now+6);await h.registered(image,now+7);
+    await h.finish('unknown',now+8,kind==='wrong-code'?'SECOND_IDENTITY':'CAPABILITY_PATH_DENIED');
+    if(kind==='wrong-code'){await assert.rejects(claimAssetPilot(third,b3,b3.hash,now+9));return;}
+    const files1=await readdir(dir),files2=await readdir(second);
+    const before1=await Promise.all(files1.map(n=>readFile(join(dir,n))));
+    const before2=await Promise.all(files2.map(n=>readFile(join(second,n))));
+    const attempts=await Promise.allSettled([claimAssetPilot(third,b3,b3.hash,now+9),claimAssetPilot(third,b3,b3.hash,now+9)]);
+    assert.equal(attempts.filter(x=>x.status==='fulfilled').length,1);
+    const win=attempts.find(x=>x.status==='fulfilled');assert.ok(win);
+    await win.value.initializing(now+10);await win.value.registered(image,now+11);
+    await win.value.finish('unknown',now+12,'PATH_ID_MISMATCH');
+    assert.equal((await inspectAssetPilotJournal(third)).diagnostic,'PATH_ID_MISMATCH');
+    assert.deepEqual(await Promise.all(files1.map(n=>readFile(join(dir,n)))),before1);
+    assert.deepEqual(await Promise.all(files2.map(n=>readFile(join(second,n)))),before2);
+    await assert.rejects(claimAssetPilot(third,b3,b3.hash,now+13));
+  });
+});

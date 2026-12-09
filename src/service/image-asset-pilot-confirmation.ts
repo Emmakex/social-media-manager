@@ -24,7 +24,7 @@ export async function runConfirmedOwnerAssetPilot(input:Readonly<{
   ])).digest('hex');
   const review=Object.freeze({sourceCommit:input.sourceCommit,runtimeSha256:input.runtimeSha256,
     imageSha256:local.imageSha256,version:local.version,expiresAt:local.expiresAt,
-    confirmation:(slot==='diagnostic-02'?'DIAGNOSTIC-02 UPLOAD ':'UPLOAD ')+reviewHash});
+    confirmation:(slot==='compatibility-03'?'COMPATIBILITY-03 UPLOAD ':slot==='diagnostic-02'?'DIAGNOSTIC-02 UPLOAD ':'UPLOAD ')+reviewHash});
   const answer=await confirm(review);
   if(answer!==review.confirmation||now()>=local.expiresAt)throw Error('confirmation rejected or expired');
   // The provider candidate re-derives the binding, verifies the current

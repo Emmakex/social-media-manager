@@ -47,9 +47,11 @@ export function prepareRestImageInitializeCandidate(input:{plan:ImagePlan;approv
 export type ImageCapabilityDiagnostic='CAPABILITY_URL_INVALID'|'CAPABILITY_EXPIRY_INVALID'|
   'CAPABILITY_EXPIRED'|'CAPABILITY_ORIGIN_DENIED'|'CAPABILITY_URL_NONCANONICAL'|
   'CAPABILITY_PATH_DENIED'|'CAPABILITY_SYNC_DENIED';
+export type PathShapeDiagnostic='PATH_PREFIX_DENIED'|'PATH_SEGMENT_COUNT_DENIED'|'PATH_ID_MISMATCH'|'PATH_ARTIFACT_DENIED'|'PATH_INDEX_DENIED';
 export class ImageCapabilityError extends Error{
   readonly code:ImageCapabilityDiagnostic;
-  constructor(code:ImageCapabilityDiagnostic){super(code);this.code=code;}
+  readonly pathShape?:PathShapeDiagnostic;
+  constructor(code:ImageCapabilityDiagnostic,pathShape?:PathShapeDiagnostic){super(code);this.code=code;this.pathShape=pathShape;}
 }
 export function parseRestImageInitialization(raw:unknown,now:number){
   clock(now);
@@ -71,8 +73,13 @@ export function parseRestImageInitialization(raw:unknown,now:number){
     '/dms-uploads/'+id+'/uploaded-image/0',
     '/dms-uploads/'+id+'/feedshare-uploadedImage/0'
   ];
-  if(!allowedPaths.includes(url.pathname))
-    throw new ImageCapabilityError('CAPABILITY_PATH_DENIED');
+  if(!allowedPaths.includes(url.pathname)){
+    const parts=url.pathname.split('/');
+    const shape:PathShapeDiagnostic=parts[1]!=='dms-uploads'?'PATH_PREFIX_DENIED':
+      parts.length!==5?'PATH_SEGMENT_COUNT_DENIED':parts[2]!==id?'PATH_ID_MISMATCH':
+      !['uploaded-image','feedshare-uploadedImage'].includes(parts[3])?'PATH_ARTIFACT_DENIED':'PATH_INDEX_DENIED';
+    throw new ImageCapabilityError('CAPABILITY_PATH_DENIED',shape);
+  }
   if(!url.search||url.searchParams.getAll('sync').length!==1||url.searchParams.get('sync')!=='0')
     throw new ImageCapabilityError('CAPABILITY_SYNC_DENIED');
   return Object.freeze({image,uploadUrl:v.uploadUrl,uploadUrlExpiresAt:v.uploadUrlExpiresAt});
