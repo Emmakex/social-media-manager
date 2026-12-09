@@ -12,12 +12,10 @@ import { join } from 'node:path';
 import { saveOwnerEnrollment } from '../src/providers/linkedin-vault.ts';
 import { linkedInScopes } from '../src/providers/linkedin-identity.ts';
 import { prepareLinkedInAssetPilotCandidate,runLinkedInAssetPilotCandidate,ASSET_PILOT_FIXTURE_SHA256 } from '../src/providers/linkedin-image-asset-pilot.ts';
-import { createAssetPilotLoopbackLabTransport } from '../src/providers/linkedin-image-asset-https.ts';
+import { assertAssetPilotLoopbackLab,createAssetPilotLoopbackLabTransport } from '../src/providers/linkedin-image-asset-https.ts';
 import { inspectAssetPilotJournal } from '../src/storage/image-asset-pilot-journal.ts';
 
-assert.equal(process.env.GITHUB_ACTIONS,'true');
-assert.equal(process.env.RUNNER_ENVIRONMENT,'github-hosted');
-assert.equal(process.env.SMM_IMAGE_ASSET_TLS_LAB,'1');
+assertAssetPilotLoopbackLab();
 const now=1700000000000,clock=()=>now,expiresAt=now+120000;
 const credentials={clientId:'tls-fixture-app',clientSecret:'tls-fixture-secret',accessToken:'tls-fixture-token'};
 const member={subject:'TLS_FIXTURE_MEMBER',displayName:'TLS Fixture Owner',expiresAt:now/1000+3600,scopes:linkedInScopes};
