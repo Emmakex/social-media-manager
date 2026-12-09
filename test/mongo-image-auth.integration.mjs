@@ -15,6 +15,8 @@ if(process.env.GITHUB_ACTIONS!=='true'||process.env.CI!=='true'||process.env.SMM
 const adminPassword=process.env.SMM_CI_MONGO_ADMIN_PASSWORD;
 if(!/^[a-f0-9]{64}$/.test(adminPassword??''))throw Error('fresh synthetic administrator password required');
 const endpoint='mongodb://127.0.0.1:27019';
+import { provisionNewMultimediaDatabase } from '../scripts/provision-multimedia-mongo.ts';
+import { IMAGE_DB_ROLES,IMAGE_UNIFIED_DB,assertImageDbAuthority } from '../src/storage/image-unified-mongo.ts';
 const adminUser='smm_ci_image_admin';
 const workspace='smm-owner-workspace';
 const draftName=IMAGE_DRAFT_COLLECTION,reviewName=IMAGE_REVIEW_COLLECTION;
@@ -141,4 +143,32 @@ test('authenticated image review Mongo role permits only exact collection reads,
     // Container lifecycle is managed by CI; no production/shared database cleanup.
     if(admin)await admin.close();
   }
+});
+
+test('disposable Mongo: provision exact new multimedia database roles and deny cross-collection authority',{timeout:90000},async()=>{
+  const admin=await readyAdmin(),clients=[];
+  try{
+    const secrets=Object.fromEntries(Object.keys(IMAGE_DB_ROLES).map(k=>[k,randomBytes(32).toString('hex')]));
+    await provisionNewMultimediaDatabase(admin,secrets);
+    await assert.rejects(provisionNewMultimediaDatabase(admin,secrets));
+    for(const [k,r] of Object.entries(IMAGE_DB_ROLES)){
+      const c=client(r.user,secrets[k],IMAGE_UNIFIED_DB);clients.push(c);await c.connect();
+      const db=c.db(IMAGE_UNIFIED_DB);
+      assertImageDbAuthority(await db.command({connectionStatus:1,showPrivileges:true}),k);
+      const id='fixture-'+k;
+      await db.collection(r.collection).insertOne({_id:id});
+      assert.equal((await db.collection(r.collection).findOne({_id:id}))._id,id);
+      for(const other of Object.values(IMAGE_DB_ROLES).filter(x=>x.collection!==r.collection)){
+        await denied(()=>db.command({find:other.collection,filter:{}}));
+        await denied(()=>db.command({insert:other.collection,documents:[{_id:'forbidden'}]}));
+      }
+      if(k==='execution')assert.equal((await db.collection(r.collection).updateOne({_id:id},{$set:{marker:true}})).modifiedCount,1);
+      else await denied(()=>db.command({update:r.collection,updates:[{q:{_id:id},u:{$set:{marker:true}}}]}));
+      await denied(()=>db.command({delete:r.collection,deletes:[{q:{_id:id},limit:1}]}));
+      await denied(()=>db.command({drop:r.collection}));
+      await denied(()=>db.command({createIndexes:r.collection,indexes:[{key:{marker:1},name:'forbidden'}]}));
+      await denied(()=>db.command({find:'text_draft_sentinel',filter:{}}));
+    }
+    console.log('MULTIMEDIA_AUTHENTICATED_EXACT_ROLE_PROVISIONING_OK');
+  }finally{await Promise.allSettled(clients.map(c=>c.close()));await admin.close();}
 });
