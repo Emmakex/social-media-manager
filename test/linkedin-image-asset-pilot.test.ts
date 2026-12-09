@@ -173,3 +173,31 @@ test('closed HTTPS policy refuses unexpected endpoint, redirects and retries bef
   await assert.rejects(send(introspection,first));await assert.rejects(send(introspection,first));
   assert.equal(calls,1);
 });
+
+test('interactive confirmation binds source, runtime and fresh owner plan before any transport',async()=>fixture(async(root,dir)=>{
+  const {runConfirmedOwnerAssetPilot}=await import('../src/service/image-asset-pilot-confirmation.ts');
+  const t=fake(dir,'success'),pins={root,sourceCommit:'a'.repeat(40),runtimeSha256:'b'.repeat(64)};
+  let factories=0;
+  const make=()=>{factories++;return t.send;};
+  await assert.rejects(runConfirmedOwnerAssetPilot(pins,async()=>'',make,t.clock));
+  let expiredClock=start;
+  await assert.rejects(runConfirmedOwnerAssetPilot(pins,async review=>{
+    assert.equal(review.version,'202610');
+    assert.equal(review.imageSha256,ASSET_PILOT_FIXTURE_SHA256);
+    expiredClock=review.expiresAt;
+    return review.confirmation;
+  },make,()=>expiredClock));
+  assert.equal(factories,0);assert.deepEqual(t.calls,[]);
+  let prior='';
+  await assert.rejects(runConfirmedOwnerAssetPilot(pins,async review=>{prior=review.confirmation;return '';},make,t.clock));
+  await assert.rejects(runConfirmedOwnerAssetPilot({...pins,sourceCommit:'c'.repeat(40)},async review=>{
+    assert.notEqual(review.confirmation,prior);return prior;
+  },make,t.clock));
+  assert.equal(factories,0);
+  const receipt=await runConfirmedOwnerAssetPilot(pins,async review=>review.confirmation,make,t.clock);
+  assert.equal(receipt.state,'uploaded-unverified');assert.equal(receipt.journalConfirmed,true);
+  assert.equal(receipt.publicationEnabled,false);assert.equal(factories,1);
+  assert.deepEqual(t.calls,['introspect','userinfo','initialize','introspect','userinfo','upload']);
+  await assert.rejects(runConfirmedOwnerAssetPilot(pins,async()=>{throw Error('must not prompt again');},make,t.clock));
+  assert.equal(factories,1);assert.equal(t.calls.length,6);
+}));
