@@ -37,7 +37,19 @@ function checkedPolicy(p:MediaPolicy,now:number){
   if(!p||p.enabled!==true||!text(p.epoch,128)||typeof p.host!=='string'||!/^(?=.{1,253}$)(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,63}$/.test(p.host)||!pos(p.expiresAt)||p.expiresAt<=now)throw Error('media disabled');
   return Object.freeze({enabled:true,epoch:p.epoch,host:p.host,expiresAt:p.expiresAt});
 }
-function target(raw:string,host:string){const u=new URL(raw);if(u.href!==raw||u.protocol!=='https:'||u.port||u.username||u.password||u.hostname!==host||u.hash)throw Error('target rejected');}
+// Return only fixed reason codes and a narrowly shaped Azure storage account
+// hostname to private operator logs. Never log path, query, credentials or raw URL.
+function target(raw:string,host:string){
+  let u:URL;
+  try{u=new URL(raw);}catch{console.error('MEDIA_TARGET_REJECTED reason=INVALID_URL');throw Error('target rejected');}
+  const reason=u.protocol!=='https:'?'PROTOCOL':u.port?'PORT':u.username||u.password?'CREDENTIALS':u.hash?'FRAGMENT':u.href!==raw?'NONCANONICAL':u.hostname!==host?'HOST_MISMATCH':null;
+  if(reason){
+    console.error('MEDIA_TARGET_REJECTED reason='+reason);
+    if(reason==='HOST_MISMATCH'&&/^[a-z0-9]{3,24}\.blob\.core\.windows\.net$/.test(u.hostname))
+      console.error('MEDIA_TARGET_STORAGE_HOST='+u.hostname);
+    throw Error('target rejected');
+  }
+}
 export function createMediaIngestion(deps:MediaDependencies){
   let busy=false;
   const now=()=>{const t=(deps.now??Date.now)();if(!pos(t))throw Error('invalid clock');return t;};

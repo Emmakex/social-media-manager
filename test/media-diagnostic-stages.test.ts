@@ -19,7 +19,7 @@ test('fixed stage diagnostics identify errors without leaking raw exception or i
  ['STORE',{},args]
  ];
  const logs:string[]=[];const previous=console.error;console.error=(...a:unknown[])=>{logs.push(a.join(' '));};
- try{for(const [stage,override,input] of cases){logs.length=0;await assert.rejects(createMediaIngestion({...fixture(),...override})(input),(error:unknown)=>error instanceof MediaIngestionFailure&&error.stage===stage&&error.message==='Image ingestion unavailable or rejected. Do not retry automatically.');assert.deepEqual(logs,['MEDIA_INGEST_REJECTED stage='+stage]);assert.doesNotMatch(logs.join(' '),new RegExp(secret));}}finally{console.error=previous;}
+ try{for(const [stage,override,input] of cases){logs.length=0;await assert.rejects(createMediaIngestion({...fixture(),...override})(input),(error:unknown)=>error instanceof MediaIngestionFailure&&error.stage===stage&&error.message==='Image ingestion unavailable or rejected. Do not retry automatically.');assert.deepEqual(logs,stage==='TARGET'?['MEDIA_TARGET_REJECTED reason=HOST_MISMATCH','MEDIA_INGEST_REJECTED stage=TARGET']:['MEDIA_INGEST_REJECTED stage='+stage]);assert.doesNotMatch(logs.join(' '),new RegExp(secret));}}finally{console.error=previous;}
 });
 
 test('WebP input can only persist normalized PNG and retains the original gate',async()=>{
@@ -35,4 +35,21 @@ test('WebP input can only persist normalized PNG and retains the original gate',
  assert.equal(result.mime,'image/png');assert.equal(result.publicationEnabled,false);assert.equal(writes,1);
  d.parseNormalized=()=>({bytes,mime:'image/jpeg',width:1,height:1});
  await assert.rejects(createMediaIngestion(d)(input),(e:unknown)=>e instanceof MediaIngestionFailure&&e.stage==='NORMALIZER_OUTPUT');assert.equal(writes,1);
+});
+
+test('target rejection records only fixed reason and narrowly shaped storage hostname, never URL secrets',async()=>{
+ const logs:string[]=[];const previous=console.error;console.error=(...a:unknown[])=>{logs.push(a.join(' '));};
+ try{
+  for(const [url,reason,storage] of [
+   ['https://otherstorage123.blob.core.windows.net/path?token='+secret,'HOST_MISMATCH','otherstorage123.blob.core.windows.net'],
+   ['https://unapproved.example.test/'+secret,'HOST_MISMATCH',null],
+   ['https://files.example.test/a/../image?token='+secret,'NONCANONICAL',null],
+   ['http://files.example.test/image?token='+secret,'PROTOCOL',null],
+  ] as const){
+   logs.length=0;
+   await assert.rejects(createMediaIngestion(fixture())({...args,image:{...args.image,download_url:url}}),(e:unknown)=>e instanceof MediaIngestionFailure&&e.stage==='TARGET');
+   assert.deepEqual(logs,['MEDIA_TARGET_REJECTED reason='+reason,...(storage?['MEDIA_TARGET_STORAGE_HOST='+storage]:[]),'MEDIA_INGEST_REJECTED stage=TARGET']);
+   assert.doesNotMatch(logs.join(' '),new RegExp(secret));
+  }
+ }finally{console.error=previous;}
 });
