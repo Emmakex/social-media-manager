@@ -10,7 +10,7 @@ import { createHash } from 'node:crypto';
 import { PrivateImageStore } from '../src/storage/private-image-store.ts';
 import { OfflineImageIngestion,MAX_NORMALIZER_OUTPUT } from '../src/service/offline-image-ingestion.ts';
 const workspace='smm-owner-workspace';
-test('real Python normalization persists exact JPEG and PNG bytes through TypeScript bridge',async()=>{
+test('real Python normalization persists normalized JPEG, PNG and static WebP bytes through TypeScript bridge',async()=>{
   const python=process.env.SMM_MEDIA_PYTHON;
   assert.ok(python&&isAbsolute(python),'CI must supply absolute Python path');
   const root=await mkdtemp(join(tmpdir(),'smm-media-e2e-'));
@@ -24,7 +24,7 @@ test('real Python normalization persists exact JPEG and PNG bytes through TypeSc
       return r.stdout;
     };
     const service=new OfflineImageIngestion(async input=>run(['-I',resolve('media/normalize_image.py')],input),store);
-    for(const format of ['JPEG','PNG']){
+    for(const format of ['JPEG','PNG','WEBP']){
       const original=run(['-I','-c',"from PIL import Image; import sys; Image.new('RGB',(32,24),'red').save(sys.stdout.buffer,sys.argv[1])",format]);
       const asset=await service.ingest(workspace,original,'Red sample',1000);
       const stored=await store.read(workspace,asset.image.assetId);
@@ -35,6 +35,6 @@ test('real Python normalization persists exact JPEG and PNG bytes through TypeSc
       assert.deepEqual(stored.bytes,normalized.subarray(normalized.indexOf(10)+1));
     }
     await assert.rejects(service.ingest(workspace,Buffer.from('invalid'),'alt',1000));
-    assert.equal((await readdir(root)).length,2);
+    assert.equal((await readdir(root)).length,3);
   }finally{await rm(root,{recursive:true,force:true});}
 });

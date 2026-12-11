@@ -87,6 +87,40 @@ class NormalizerTests(unittest.TestCase):
             duration=100, loop=0)
         self.reject(output.getvalue())
 
+    def test_static_webp_to_png(self):
+        for lossless in (True, False):
+            with self.subTest(lossless=lossless):
+                data = make_image("WEBP", mode="RGBA", lossless=lossless)
+                meta, image = self.accept(data)
+                self.assertEqual(meta["mime"], "image/png")
+                self.assertEqual(image.size, (32, 24))
+                self.assertEqual(image.mode, "RGBA")
+                self.assertEqual(image.getpixel((0, 0))[3], 0)
+
+    def test_webp_metadata_and_orientation(self):
+        exif = Image.Exif()
+        exif[274] = 6
+        exif[270] = "private-description"
+        data = make_image("WEBP", lossless=True, exif=exif)
+        meta, image = self.accept(data)
+        self.assertEqual(meta["mime"], "image/png")
+        self.assertEqual(image.size, (24, 32))
+        self.assertFalse(image.getexif())
+
+    def test_webp_invalid_extent_animation_and_dimensions(self):
+        good = make_image("WEBP", lossless=True)
+        for data in (good[:-1], good + b"trailing", b"RIFF" + b"\x00" * 4 + b"WEBP"):
+            self.reject(data)
+        output = io.BytesIO()
+        Image.new("RGB", (16, 16), "red").save(
+            output, "WEBP", save_all=True,
+            append_images=[Image.new("RGB", (16, 16), "blue")],
+            duration=100, loop=0)
+        self.reject(output.getvalue())
+        # Synthetic VP8L header claiming 16384x16384, rejected before decoder.
+        oversized = b"VP8L" + struct.pack("<I", 5) + b"\x2f" + struct.pack("<I", 0x0fffffff) + b"\x00"
+        self.reject(b"RIFF" + struct.pack("<I", 4 + len(oversized)) + b"WEBP" + oversized)
+
     def test_truncated_jpeg(self):
         data = make_image("JPEG", size=(128, 128))
         self.reject(data[:-30])

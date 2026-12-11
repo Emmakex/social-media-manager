@@ -16,6 +16,7 @@ export async function connectImageDraftPort(c:Collection<ImageDraftRecord>):Prom
   const indexes=await c.listIndexes().toArray();
   const i=indexes.find(x=>x.name===IMAGE_DRAFT_TTL_INDEX);
   if(!i||Object.keys(i.key).length!==1||i.key.purgeAt!==1||i.expireAfterSeconds!==0||i.partialFilterExpression||i.sparse)throw Error('required image draft TTL missing or invalid');
+  if(indexes.some(x=>x.name!==IMAGE_DRAFT_TTL_INDEX&&x.expireAfterSeconds!==undefined))throw Error('unexpected additional image draft TTL');
   return {
     async insertOne(record){
       const r=await c.insertOne(record,{writeConcern:{w:'majority',j:true}});

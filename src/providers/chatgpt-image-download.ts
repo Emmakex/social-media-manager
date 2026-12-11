@@ -16,13 +16,14 @@ export function reviewedDownloadTarget(raw:string,hosts:readonly string[]){
   if(u.href!==raw||u.protocol!=='https:'||u.port||u.username||u.password||!hosts.includes(u.hostname))throw Error('download target rejected');
   return u;
 }
-type Mime='image/png'|'image/jpeg';
+export type DownloadImageMime='image/png'|'image/jpeg'|'image/webp';
+type Mime=DownloadImageMime;
 type Reply=Readonly<{status:number;headers:Record<string,string|string[]|undefined>;body:AsyncIterable<Uint8Array>}>;
 export async function collectImageReply(r:Reply):Promise<{bytes:Buffer;mime:Mime}>{
   const {headers:h}=r;
   const mime=h['content-type'];
   const length=h['content-length'];
-  if(r.status!==200||(mime!=='image/png'&&mime!=='image/jpeg')||h['content-range']!==undefined||
+  if(r.status!==200||(mime!=='image/png'&&mime!=='image/jpeg'&&mime!=='image/webp')||h['content-range']!==undefined||
      (h['content-encoding']!==undefined&&h['content-encoding']!=='identity')||
      (length!==undefined&&(typeof length!=='string'||!/^[1-9]\d{0,7}$/.test(length)||Number(length)>MAX_IMAGE_BYTES)))throw Error('download response rejected');
   const chunks:Buffer[]=[];let size=0;
@@ -34,6 +35,7 @@ export async function collectImageReply(r:Reply):Promise<{bytes:Buffer;mime:Mime
   if(!size||(length!==undefined&&size!==Number(length)))throw Error('download length mismatch');
   const bytes=Buffer.concat(chunks,size);
   if(mime==='image/png'?!bytes.subarray(0,8).equals(Buffer.from([137,80,78,71,13,10,26,10])):
+    mime==='image/webp'?bytes.length<20||bytes.toString('ascii',0,4)!=='RIFF'||bytes.toString('ascii',8,12)!=='WEBP'||bytes.readUInt32LE(4)+8!==bytes.length:
     !bytes.subarray(0,2).equals(Buffer.from([255,216]))||!bytes.subarray(-2).equals(Buffer.from([255,217])))throw Error('download signature mismatch');
   return {bytes,mime};
 }
@@ -42,7 +44,7 @@ export async function collectImageReply(r:Reply):Promise<{bytes:Buffer;mime:Mime
 // reviewed hostname. No second DNS lookup, proxy, cookies or bearer token.
 export async function retrieveChatGPTImage(raw:string,hosts:readonly string[],declaredMime?:string){
   const u=reviewedDownloadTarget(raw,hosts);
-  if(declaredMime!==undefined&&declaredMime!=='image/png'&&declaredMime!=='image/jpeg')throw Error('unsupported declared format');
+  if(declaredMime!==undefined&&declaredMime!=='image/png'&&declaredMime!=='image/jpeg'&&declaredMime!=='image/webp')throw Error('unsupported declared format');
   const resolver=new Resolver({timeout:2000,tries:1});
   const controller=new AbortController();
   const timer=setTimeout(()=>{controller.abort();resolver.cancel();},12000);
@@ -54,7 +56,7 @@ export async function retrieveChatGPTImage(raw:string,hosts:readonly string[],de
       const req=request({hostname:address,port:443,servername:u.hostname,
         checkServerIdentity:(_host,cert)=>checkServerIdentity(u.hostname,cert),rejectUnauthorized:true,
         method:'GET',path:u.pathname+u.search,agent:false,signal:controller.signal,
-        maxHeaderSize:16384,headers:{host:u.hostname,accept:'image/png, image/jpeg','accept-encoding':'identity'}},res=>{
+        maxHeaderSize:16384,headers:{host:u.hostname,accept:'image/png, image/jpeg, image/webp','accept-encoding':'identity'}},res=>{
         // Reject duplicate relevant headers (Node may otherwise coalesce them).
         const names=['content-type','content-length','content-encoding','content-range'];
         for(const name of names)if(res.rawHeaders.filter((v,i)=>i%2===0&&v.toLowerCase()===name).length>1){res.destroy();reject(Error('download header rejected'));return;}

@@ -71,3 +71,19 @@ export class OwnerSessions{
   }
   logout(token:string|undefined){if(this.#get(token))this.#session=undefined;}
 }
+
+/** One authenticated owner, independent action-bound one-use challenges.
+ * The underlying session keeps a single active challenge and fixed deadline.
+ * A new preview invalidates the previous challenge across every action.
+ */
+export type OwnerSessionPort=Pick<OwnerSessions,'login'|'authenticated'|'issue'|'consume'|'logout'>;
+export function scopedOwnerSession(session:OwnerSessions,purpose:'text-approval'|'image-review'|'image-execution'):OwnerSessionPort{
+  const bind=(hash:string)=>digest(JSON.stringify(['smm-owner-action-v1',purpose,hash]));
+  return Object.freeze({
+    login:(password:string)=>session.login(password),
+    authenticated:(token:string|undefined)=>session.authenticated(token),
+    issue:(token:string|undefined,b:Binding)=>session.issue(token,{...b,hash:bind(b.hash)}),
+    consume:(token:string|undefined,csrf:string,b:Omit<Binding,'expiresAt'>)=>session.consume(token,csrf,{...b,hash:bind(b.hash)}),
+    logout:(token:string|undefined)=>session.logout(token)
+  });
+}
