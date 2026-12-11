@@ -1,7 +1,7 @@
 // Copyright (c) 2026 Eduardo Yauri. All rights reserved.
 // Transport-neutral owner browser handler. Mount only behind exact Host/TLS ingress.
 // The caller must enforce request/header byte limits and reject duplicate headers.
-import { OwnerSessions } from './owner-session.ts';
+import type { OwnerSessionPort } from './owner-session.ts';
 import { renderOwnerReview } from './owner-review.ts';
 import type { LinkedInApprovalService } from '../service/linkedin-approval.ts';
 import type { Context } from '../service/publication-service.ts';
@@ -34,9 +34,10 @@ function loginPage(d:string,p:string){
   return reply(200,page('Acceso del propietario','<p>Inicia sesión con la clave exclusiva de aprobación. No es la clave de LinkedIn ni de ChatGPT.</p><form method="post" action="/owner/login"><input type="hidden" name="draftId" value="'+d+'"><input type="hidden" name="planId" value="'+p+'"><label for="password">Clave de aprobación</label><input id="password" type="password" name="password" autocomplete="current-password" maxlength="64" required><br><button type="submit">Acceder</button></form>'));
 }
 export class OwnerWeb{
-  #sessions:OwnerSessions;
+  #sessions:OwnerSessionPort;
+  #shared:boolean;
   #service:Pick<LinkedInApprovalService,'review'|'approve'> & {executionEnabled?:boolean};
-  constructor(sessions:OwnerSessions,service:Pick<LinkedInApprovalService,'review'|'approve'> & {executionEnabled?:boolean}){this.#sessions=sessions;this.#service=service;}
+  constructor(sessions:OwnerSessionPort,service:Pick<LinkedInApprovalService,'review'|'approve'> & {executionEnabled?:boolean},shared=false){this.#sessions=sessions;this.#service=service;this.#shared=shared;}
   async handle(r:Request):Promise<Reply>{
     if(r.url.length>2048||!r.url.startsWith('/owner/')||/[\\#\r\n]/.test(r.url))return denied();
     let u:URL;try{u=new URL(r.url,origin);}catch{return denied();}
@@ -71,8 +72,8 @@ export class OwnerWeb{
         const d=f.get('draftId'),p=f.get('planId'),h=f.get('hash'),csrf=f.get('csrf');
         if(!id(d)||!id(p)||!hash(h)||!hash(csrf)||f.get('confirm')!=='yes'||!this.#sessions.consume(t,csrf,{draftId:d,planId:p,hash:h}))return denied();
         await this.#service.approve(context,d,p,h);
-        this.#sessions.logout(t);
-        return reply(200,page('Publicación aprobada','<p>La aprobación está registrada. Esta página no ha publicado nada.</p>'+(this.#service.executionEnabled?'<p>Vuelve a ChatGPT para solicitar la publicación antes de la caducidad.</p>':'<p>La publicación está desactivada en este modo de revisión. Esta aprobación no puede ejecutar un envío real.</p>')+''),{'set-cookie':cookieName+'=; Path=/; Secure; HttpOnly; SameSite=Strict; Max-Age=0'});
+        if(!this.#shared)this.#sessions.logout(t);
+        return reply(200,page('Publicación aprobada','<p>La aprobación está registrada. Esta página no ha publicado nada.</p>'+(this.#service.executionEnabled?'<p>Vuelve a ChatGPT para solicitar la publicación antes de la caducidad.</p>':'<p>La publicación está desactivada en este modo de revisión. Esta aprobación no puede ejecutar un envío real.</p>')+''),this.#shared?{}:{'set-cookie':cookieName+'=; Path=/; Secure; HttpOnly; SameSite=Strict; Max-Age=0'});
       }
       return denied();
     }catch{return unavailable();}

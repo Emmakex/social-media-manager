@@ -1,12 +1,13 @@
 // Copyright (c) 2026 Eduardo Yauri. All rights reserved.
 // Review-only browser boundary. Not registered in the public gateway.
 // Caller must enforce exact Host, trusted TLS, header/body bounds and cookie stripping.
-import type { OwnerSessions } from './owner-session.ts';
+import type { OwnerSessionPort } from './owner-session.ts';
 import type { OwnerImageApprovalService } from '../service/owner-image-approval.ts';
 import type { Context } from '../service/publication-service.ts';
 import { IMAGE_UNIFIED_ORIGIN } from './image-unified-routing.ts';
 const origin='https://social.kairoseth.com';
-const cookieName='__Host-smm-image-owner';
+const legacyCookie='__Host-smm-image-owner';
+const sharedCookie='__Host-smm-owner';
 const context:Context=Object.freeze({actorId:'smm-owner',workspaceId:'smm-owner-workspace',channel:'owner-ui'});
 const id=(s:string|null):s is string=>typeof s==='string'&&/^[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/.test(s);
 const hash=(s:string|null):s is string=>typeof s==='string'&&/^[a-f0-9]{64}$/.test(s);
@@ -25,32 +26,34 @@ const unavailable=()=>reply(409,page('Revisión no disponible','<p>La revisión 
 const exact=(f:URLSearchParams,keys:string[])=>[...f.keys()].length===keys.length&&keys.every(k=>f.getAll(k).length===1);
 const path=(d:string,p:string)=>'/owner/image/review?draftId='+d+'&planId='+p;
 const cookieAttrs='; Path=/; Secure; HttpOnly; SameSite=Strict; Max-Age=';
-function sessionToken(cookie:string|undefined){
+function sessionToken(cookie:string|undefined,cookieName:string){
   if(!cookie||cookie.length>4096)return undefined;
-  const values=cookie.split(';').map(x=>x.trim()).filter(x=>/^__Host-smm-image-owner\s*=/.test(x));
+  const values=cookie.split(';').map(x=>x.trim()).filter(x=>x.split('=',1)[0].trim()===cookieName);
   if(values.length!==1||!values[0].startsWith(cookieName+'='))return undefined;
   const token=values[0].slice(cookieName.length+1);return hash(token)?token:undefined;
 }
 function loginPage(d:string,p:string){
-  return reply(200,page('Acceso a la revisión multimedia','<p>Utiliza la clave independiente del propietario.</p><form method="post" action="/owner/image/login"><input type="hidden" name="draftId" value="'+d+'"><input type="hidden" name="planId" value="'+p+'"><label for="password">Clave de revisión</label><input id="password" type="password" name="password" autocomplete="current-password" maxlength="64" required><button type="submit">Acceder</button></form>'));
+  return reply(200,page('Acceso a la revisión multimedia','<p>Utiliza la clave del propietario.</p><form method="post" action="/owner/image/login"><input type="hidden" name="draftId" value="'+d+'"><input type="hidden" name="planId" value="'+p+'"><label for="password">Clave de revisión</label><input id="password" type="password" name="password" autocomplete="current-password" maxlength="64" required><button type="submit">Acceder</button></form>'));
 }
 export class OwnerImageWeb{
-  #sessions:OwnerSessions;
+  #sessions:OwnerSessionPort;
+  #shared:boolean;
   #service:Pick<OwnerImageApprovalService,'review'|'approve'>;
   #origin:string;
-  constructor(sessions:OwnerSessions,service:Pick<OwnerImageApprovalService,'review'|'approve'>,labOrigin?:string){
+  constructor(sessions:OwnerSessionPort,service:Pick<OwnerImageApprovalService,'review'|'approve'>,labOrigin?:string,shared=false){
     // Alternative origins are the fixed multimedia host or explicit HTTPS loopback fixture.
     // Never derive this from Host, Origin or forwarded request headers.
     if(labOrigin!==undefined&&labOrigin!==IMAGE_UNIFIED_ORIGIN&&(!/^https:\/\/127\.0\.0\.1:[1-9][0-9]{0,4}$/.test(labOrigin)||
       new URL(labOrigin).origin!==labOrigin))throw Error('invalid lab origin');
     this.#origin=labOrigin??origin;
-    this.#sessions=sessions;this.#service=service;
+    this.#sessions=sessions;this.#service=service;this.#shared=shared;
   }
   async handle(r:Request):Promise<Reply>{
     if(r.url.length>2048||!r.url.startsWith('/owner/image/')||/[\\#\r\n]/.test(r.url))return denied();
     let u:URL;try{u=new URL(r.url,this.#origin);}catch{return denied();}
     if(u.origin!==this.#origin||u.pathname!==r.url.split('?')[0])return denied();
-    const t=sessionToken(r.cookie);
+    const cookieName=this.#shared?sharedCookie:legacyCookie;
+    const t=sessionToken(r.cookie,cookieName);
     try{
       if(r.method==='GET'&&u.pathname==='/owner/image/review'&&!r.body){
         const d=u.searchParams.get('draftId'),p=u.searchParams.get('planId');
@@ -82,9 +85,9 @@ export class OwnerImageWeb{
         const evidence=await this.#service.approve(context,t,d,p,h,csrf,'yes');
         if(evidence.state!=='reviewed'||evidence.executionEligible!==false||
           evidence.draftId!==d||evidence.planId!==p||evidence.hash!==h)throw Error('unexpected review evidence');
-        this.#sessions.logout(t);
+        if(!this.#shared)this.#sessions.logout(t);
         return reply(200,page('Revisión registrada','<p>La evidencia de revisión está registrada. La publicación multimedia permanece desactivada. No se ha enviado contenido a LinkedIn.</p>'),
-          {'set-cookie':cookieName+'='+cookieAttrs+'0'});
+          this.#shared?{}:{'set-cookie':cookieName+'='+cookieAttrs+'0'});
       }
       return denied();
     }catch{return unavailable();}

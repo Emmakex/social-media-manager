@@ -25,7 +25,7 @@ import { connectExecutionLedger,parseExecutionDatabaseUri } from '../storage/lin
 import { createLinkedInTextAdapter } from '../providers/linkedin-text.ts';
 import { readOwnerEnrollment } from '../providers/linkedin-enrollment-reader.ts';
 import { homedir } from 'node:os';
-import { OwnerSessions,parseOwnerVerifier,verifyOwnerPassword } from './owner-session.ts';
+import { OwnerSessions,scopedOwnerSession,parseOwnerVerifier,verifyOwnerPassword } from './owner-session.ts';
 import { OwnerWeb } from './owner-web.ts';
 import { dispatchOwner,isOwnerRoute,stripOwnerCookie } from './owner-ingress.ts';
 import type { PublicationService } from '../service/publication-service.ts';
@@ -148,6 +148,7 @@ export async function startPublicConnection(dir:string,caPath:string,port=18081,
   const linkedInDrafts=db?new LinkedInDraftService({store:db.store,resolveAccount,ownerReview,publicationEnabled:publishing}):undefined;
   let reviewDb:Awaited<ReturnType<typeof connectReviewLedger>>|undefined;
   let web:OwnerWeb|undefined;
+  let ownerSessions:OwnerSessions|undefined;
   let execution:LinkedInApprovalService|undefined;
   try{
     if(ownerReview){
@@ -171,7 +172,8 @@ export async function startPublicConnection(dir:string,caPath:string,port=18081,
       const service=new LinkedInApprovalService({drafts:db.store,ledger:reviewDb.ledger,resolveAccount:async()=>{if(publication)await assertEnabled();return resolveAccount();},
         execution:publication?.gate,submit:async(snapshot)=>(await assertEnabled()).submit(snapshot)});
       if(publication)execution=service;
-      web=new OwnerWeb(new OwnerSessions(p=>verifyOwnerPassword(config.verifier,p)),service);
+      ownerSessions=new OwnerSessions(p=>verifyOwnerPassword(config.verifier,p));
+      web=new OwnerWeb(integratedMedia?scopedOwnerSession(ownerSessions,'text-approval'):ownerSessions,service,integratedMedia);
     }
   }catch(e){try{await reviewDb?.close();}finally{await db?.close();}throw e;}
   const byteProbe=fileProbe?createByteProbe(()=>privateJson(join(dir,'file-probe-download.json'))):undefined;
@@ -183,10 +185,11 @@ export async function startPublicConnection(dir:string,caPath:string,port=18081,
   try{
     if(integratedMedia){
       const directory=join(homedir(),'.smm-multimedia'),m=await readIntegratedMediaConfig(directory);
+      if(!ownerSessions)throw Error('shared owner session required');
       imageDb=await connectUnifiedImageMongo(m.database);
       imageModule=await createUnifiedImageComposition({...imageDb,directory,vault:join(homedir(),'.smm-linkedin-personal'),
-        reviewSessions:new OwnerSessions(p=>verifyOwnerPassword(m.reviewVerifier,p)),
-        executionSessions:new OwnerSessions(p=>verifyOwnerPassword(m.executionVerifier,p)),metadataUrl:policy.metadataUrl});
+        reviewSessions:scopedOwnerSession(ownerSessions,'image-review'),
+        executionSessions:scopedOwnerSession(ownerSessions,'image-execution'),sharedOwnerSession:true,metadataUrl:policy.metadataUrl});
     }
     inner=await startOAuthHttpLab(forbidden,policy,{connectionOnly,draftOnly:!publishing,fileProbe,byteProbe,linkedInDrafts,linkedInExecution:execution,mediaIngestion:mediaRuntime,integratedMedia:imageModule});
   }catch(e){try{await closeModule();}finally{try{await mediaRuntime?.close();}finally{try{await reviewDb?.close();}finally{await db?.close();}}}throw e;}

@@ -20,14 +20,14 @@ import { createGatewayMediaRuntime,MEDIA_ROOT } from '../runtime/media-runtime.t
 import { retrieveChatGPTImage } from '../providers/chatgpt-image-download.ts';
 import type { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import type { ImageExecutionAccess } from './owner-image-execution-authority.ts';
-import type { OwnerSessions } from '../runtime/owner-session.ts';
+import type { OwnerSessionPort } from '../runtime/owner-session.ts';
 import type { ImageGrantPort } from '../storage/image-execution-grants.ts';
 import type { ImageExecutionLedger } from '../storage/image-execution-ledger.ts';
 type Dependencies=Readonly<{directory:string;vault:string;draftPort:ImageDraftPort;reviewPort:ImageReviewPort;
-  grants:ImageGrantPort;ledger:ImageExecutionLedger;reviewSessions:OwnerSessions;executionSessions:OwnerSessions;
+  grants:ImageGrantPort;ledger:ImageExecutionLedger;reviewSessions:OwnerSessionPort;executionSessions:OwnerSessionPort;sharedOwnerSession?:boolean;
   metadataUrl:string}>;
 export async function createUnifiedImageComposition(d:Dependencies){
-  if(d.reviewSessions===d.executionSessions)throw Error('independent owner sessions required');
+  if(d.reviewSessions===d.executionSessions)throw Error('distinct action-scoped session ports required');
   if(d.metadataUrl!==IMAGE_UNIFIED_ORIGIN+'/.well-known/oauth-protected-resource/mcp')throw Error('existing resource required');
   const resolveAccount=async()=>(await readOwnerEnrollment(d.vault)).accountId;
   const root=join(d.directory,MEDIA_ROOT),store=new QuotaImageStore(root,await PrivateImageStore.connect(root),DEFAULT_MEDIA_QUOTA);
@@ -38,8 +38,8 @@ export async function createUnifiedImageComposition(d:Dependencies){
   const owner=new OwnerImageApprovalService({sessions:d.reviewSessions,readPlan,assets,ledger:reviews,resolveAccount});
   const authority=createOwnerImageExecutionAuthority({sessions:d.executionSessions,readPlan,assets,reviews:d.reviewPort,
     grants:d.grants,resolveAccount,readActiveEpoch:()=>readImageExecutionEpoch(d.directory)});
-  const reviewWeb=new OwnerImageWeb(d.reviewSessions,owner,IMAGE_UNIFIED_ORIGIN);
-  const executionWeb=new OwnerImageExecutionWeb(d.executionSessions,authority,IMAGE_UNIFIED_ORIGIN);
+  const reviewWeb=new OwnerImageWeb(d.reviewSessions,owner,IMAGE_UNIFIED_ORIGIN,d.sharedOwnerSession===true);
+  const executionWeb=new OwnerImageExecutionWeb(d.executionSessions,authority,IMAGE_UNIFIED_ORIGIN,d.sharedOwnerSession===true);
   const media=await createGatewayMediaRuntime(d.directory,retrieveChatGPTImage);
   let closed=false;
   return Object.freeze({
