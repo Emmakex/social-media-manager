@@ -4,7 +4,7 @@ import assert from 'node:assert/strict';
 import { mkdtemp,mkdir,chmod,writeFile,rm,unlink,symlink,link,readdir } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { createRoutineMediaAuthority,parseRoutineMediaPolicy,ROUTINE_POLICY,ROUTINE_MEDIA_HOST,ROUTINE_REQUEST_MS } from '../src/runtime/routine-media-policy.ts';
+import { createRoutineMediaAuthority,parseRoutineMediaPolicy,ROUTINE_POLICY,ROUTINE_MEDIA_HOST,ROUTINE_MEDIA_UK_HOST,ROUTINE_REQUEST_MS } from '../src/runtime/routine-media-policy.ts';
 import { createMediaRuntime,MEDIA_ROOT,MEDIA_GATE } from '../src/runtime/media-runtime.ts';
 const initial=1700000000000;
 const policy={mode:'owner-confirmed-media-v1',epoch:'a'.repeat(64),host:ROUTINE_MEDIA_HOST,ingestionEnabled:true,executionEnabled:true};
@@ -60,4 +60,31 @@ test('routine ingestion uses exact host, fresh scope and fixed deadline; no lega
     const r=await runtime.ingest(args,authorize);assert.equal(r.publicationEnabled,false);assert.equal(r.normalized,true);
     assert.deepEqual(await readdir(join(dir,MEDIA_ROOT)),[r.assetId+'.asset']);
   }finally{await runtime.close();}
+}));
+
+test('second exact destination requires explicit v2 operator policy; no wildcard or automatic expansion',async()=>fixture(async(dir,path)=>{
+ const {host:_,...flags}=policy;
+ const v2={...flags,mode:'owner-confirmed-media-v2',hosts:[ROUTINE_MEDIA_HOST,ROUTINE_MEDIA_UK_HOST]};
+ assert.deepEqual(parseRoutineMediaPolicy(policy).allowedHosts,[ROUTINE_MEDIA_HOST]);
+ assert.deepEqual(parseRoutineMediaPolicy(v2).allowedHosts,[ROUTINE_MEDIA_HOST,ROUTINE_MEDIA_UK_HOST]);
+ for(const hosts of [[ROUTINE_MEDIA_HOST,'*.blob.core.windows.net'],[ROUTINE_MEDIA_HOST,ROUTINE_MEDIA_UK_HOST,'other.example'],[ROUTINE_MEDIA_UK_HOST,ROUTINE_MEDIA_HOST],[ROUTINE_MEDIA_HOST,ROUTINE_MEDIA_HOST]])assert.throws(()=>parseRoutineMediaPolicy({...v2,hosts}));
+ const a=createRoutineMediaAuthority(dir,()=>initial);
+ await write(path,policy);
+ const original=await a.executionEpoch();
+ const bytes=Buffer.from([137,80,78,71,13,10,26,10,1,2,3]);
+ const normalized=Buffer.concat([Buffer.from(JSON.stringify({mime:'image/png',width:1,height:1,byteLength:bytes.length})+'\n'),bytes]);
+ const seen:string[][]=[];
+ const runtime=await createMediaRuntime(dir,{now:()=>initial,routinePolicy:a.ingestion,normalize:async()=>normalized,retrieve:async(_url,hosts)=>{seen.push([...hosts]);return {bytes,mime:'image/png' as const};}});
+ const authorize=async()=>({context:{actorId:'smm-owner',workspaceId:'smm-owner-workspace',channel:'mcp'},scopes:['social:read','social:media:ingest']});
+ const input=(host:string)=>({image:{file_id:'fixture',download_url:'https://'+host+'/image',mime_type:'image/png'},alt_text:'fixture'});
+ try{
+  await assert.rejects(runtime.ingest(input(ROUTINE_MEDIA_UK_HOST),authorize));assert.deepEqual(seen,[]);
+  await write(path,v2);assert.notEqual(await a.executionEpoch(),original);
+  for(const host of [ROUTINE_MEDIA_HOST,ROUTINE_MEDIA_UK_HOST]){
+   const result=await runtime.ingest(input(host),authorize);assert.equal(result.publicationEnabled,false);
+  }
+  await assert.rejects(runtime.ingest(input(ROUTINE_MEDIA_UK_HOST+'.example'),authorize));
+  assert.deepEqual(seen,[[ROUTINE_MEDIA_HOST],[ROUTINE_MEDIA_UK_HOST]]);
+  await write(path,policy);await assert.rejects(runtime.ingest(input(ROUTINE_MEDIA_UK_HOST),authorize));assert.equal(seen.length,2);
+ }finally{await runtime.close();}
 }));

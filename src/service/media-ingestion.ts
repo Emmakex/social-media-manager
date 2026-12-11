@@ -12,7 +12,7 @@ export class MediaIngestionFailure extends Error {
   constructor(stage:string){super('Image ingestion unavailable or rejected. Do not retry automatically.');this.stage=failureStages.find(s=>s===stage)??'ENTRY';}
 }
 export type MediaAccess=Readonly<{context:{actorId:string;workspaceId:string;channel:string};scopes:readonly string[]}>;
-export type MediaPolicy=Readonly<{enabled:boolean;epoch:string;host:string;expiresAt:number}>;
+export type MediaPolicy=Readonly<{enabled:boolean;epoch:string;host:string;allowedHosts?:readonly string[];expiresAt:number}>;
 type Reference={download_url:string;file_id:string;mime_type?:InputMime;file_name?:string};
 type Normalized=Readonly<{bytes:Uint8Array;mime:Mime;width:number;height:number}>;
 type Asset=Readonly<{workspaceId:string;expiresAt:number;image:{assetId:string;sha256:string;byteLength:number;mime:Mime;width:number;height:number;altText:string}}>;
@@ -35,26 +35,30 @@ function reference(v:unknown):Reference{
 function authorized(a:MediaAccess){if(!a||a.context?.actorId!==ACTOR||a.context.workspaceId!==WORKSPACE||a.context.channel!=='mcp'||!Array.isArray(a.scopes)||!a.scopes.includes('social:read')||!a.scopes.includes(MEDIA_INGEST_SCOPE))throw Error('forbidden');}
 function checkedPolicy(p:MediaPolicy,now:number){
   if(!p||p.enabled!==true||!text(p.epoch,128)||typeof p.host!=='string'||!/^(?=.{1,253}$)(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,63}$/.test(p.host)||!pos(p.expiresAt)||p.expiresAt<=now)throw Error('media disabled');
-  return Object.freeze({enabled:true,epoch:p.epoch,host:p.host,expiresAt:p.expiresAt});
+  const hosts=p.allowedHosts??[p.host];
+  if(!Array.isArray(hosts)||hosts.length<1||hosts.length>2||hosts[0]!==p.host||new Set(hosts).size!==hosts.length||
+     hosts.some(h=>typeof h!=='string'||!/^(?=.{1,253}$)(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,63}$/.test(h)))throw Error('invalid media destinations');
+  return Object.freeze({enabled:true,epoch:p.epoch,host:p.host,allowedHosts:Object.freeze([...hosts]),expiresAt:p.expiresAt});
 }
 // Return only fixed reason codes and a narrowly shaped Azure storage account
 // hostname to private operator logs. Never log path, query, credentials or raw URL.
-function target(raw:string,host:string){
+function target(raw:string,hosts:readonly string[]){
   let u:URL;
   try{u=new URL(raw);}catch{console.error('MEDIA_TARGET_REJECTED reason=INVALID_URL');throw Error('target rejected');}
-  const reason=u.protocol!=='https:'?'PROTOCOL':u.port?'PORT':u.username||u.password?'CREDENTIALS':u.hash?'FRAGMENT':u.href!==raw?'NONCANONICAL':u.hostname!==host?'HOST_MISMATCH':null;
+  const reason=u.protocol!=='https:'?'PROTOCOL':u.port?'PORT':u.username||u.password?'CREDENTIALS':u.hash?'FRAGMENT':u.href!==raw?'NONCANONICAL':!hosts.includes(u.hostname)?'HOST_MISMATCH':null;
   if(reason){
     console.error('MEDIA_TARGET_REJECTED reason='+reason);
     if(reason==='HOST_MISMATCH'&&/^[a-z0-9]{3,24}\.blob\.core\.windows\.net$/.test(u.hostname))
       console.error('MEDIA_TARGET_STORAGE_HOST='+u.hostname);
     throw Error('target rejected');
   }
+  return u.hostname;
 }
 export function createMediaIngestion(deps:MediaDependencies){
   let busy=false;
   const now=()=>{const t=(deps.now??Date.now)();if(!pos(t))throw Error('invalid clock');return t;};
   let stage='ENTRY';
-  const gate=async(checkpoint:'INITIAL'|'AFTER_DOWNLOAD'|'BEFORE_STORE'|'AFTER_STORE',previous?:MediaPolicy)=>{stage=checkpoint+'_AUTH';authorized(await deps.authorize());stage=checkpoint+'_GATE';const p=checkedPolicy(await deps.readPolicy(),now());if(previous&&(p.epoch!==previous.epoch||p.host!==previous.host||p.expiresAt!==previous.expiresAt))throw Error('policy changed');return p;};
+  const gate=async(checkpoint:'INITIAL'|'AFTER_DOWNLOAD'|'BEFORE_STORE'|'AFTER_STORE',previous?:MediaPolicy)=>{stage=checkpoint+'_AUTH';authorized(await deps.authorize());stage=checkpoint+'_GATE';const p=checkedPolicy(await deps.readPolicy(),now());if(previous&&(p.epoch!==previous.epoch||p.host!==previous.host||JSON.stringify(p.allowedHosts)!==JSON.stringify(previous.allowedHosts)||p.expiresAt!==previous.expiresAt))throw Error('policy changed');return p;};
   return async(input:unknown)=>{
     if(busy)throw Error('Image ingestion unavailable or rejected.');
     busy=true;
@@ -62,10 +66,10 @@ export function createMediaIngestion(deps:MediaDependencies){
       stage='INPUT';
       const args=record(input,['image','alt_text'],['image','alt_text']);
       const ref=reference(args.image);if(!text(args.alt_text,1000,true))throw Error('invalid alt text');const altText=args.alt_text;
-      const policy=await gate('INITIAL');stage='TARGET';target(ref.download_url,policy.host);
+      const policy=await gate('INITIAL');stage='TARGET';const selectedHost=target(ref.download_url,policy.allowedHosts);
       // Actual DNS pinning, response limits and TLS verification belong to retrieveChatGPTImage.
       stage='DOWNLOAD';
-      const original=await deps.retrieve(ref.download_url,[policy.host],ref.mime_type);
+      const original=await deps.retrieve(ref.download_url,[selectedHost],ref.mime_type);
       stage='DOWNLOADED_BYTES';
       if(!(original.bytes instanceof Uint8Array)||!pos(original.bytes.byteLength)||original.bytes.byteLength>MAX||!mime(original.mime)||(ref.mime_type!==undefined&&original.mime!==ref.mime_type))throw Error('invalid download');
       await gate('AFTER_DOWNLOAD',policy);

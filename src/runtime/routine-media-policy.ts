@@ -7,14 +7,21 @@ import { createHash,randomBytes } from 'node:crypto';
 import type { MediaPolicy } from '../service/media-ingestion.ts';
 export const ROUTINE_POLICY='routine-media.json';
 export const ROUTINE_MEDIA_HOST='oaisdmntprnortheu.blob.core.windows.net';
+export const ROUTINE_MEDIA_UK_HOST='oaisdmntprukwest.blob.core.windows.net';
 export const ROUTINE_REQUEST_MS=120000;
 export function parseRoutineMediaPolicy(raw:unknown){
   if(!raw||typeof raw!=='object'||Array.isArray(raw)||Object.getPrototypeOf(raw)!==Object.prototype)throw Error('invalid routine policy');
-  const o=raw as Record<string,unknown>,keys=['mode','epoch','host','ingestionEnabled','executionEnabled'];
+  const o=raw as Record<string,unknown>;
+  const v2=o.mode==='owner-confirmed-media-v2';
+  const keys=['mode','epoch',v2?'hosts':'host','ingestionEnabled','executionEnabled'];
   if(Reflect.ownKeys(o).length!==keys.length||keys.some(k=>!Object.hasOwn(o,k)||!('value' in Object.getOwnPropertyDescriptor(o,k)!))||
-     o.mode!=='owner-confirmed-media-v1'||typeof o.epoch!=='string'||!/^[a-f0-9]{64}$/.test(o.epoch)||o.host!==ROUTINE_MEDIA_HOST||
+     (!v2&&o.mode!=='owner-confirmed-media-v1')||typeof o.epoch!=='string'||!/^[a-f0-9]{64}$/.test(o.epoch)||
      typeof o.ingestionEnabled!=='boolean'||typeof o.executionEnabled!=='boolean')throw Error('invalid routine policy');
-  return Object.freeze({epoch:o.epoch,host:ROUTINE_MEDIA_HOST,ingestionEnabled:o.ingestionEnabled,executionEnabled:o.executionEnabled});
+  // v1 retains its original authority. v2 requires an explicit local operator
+  // migration; only these two exact destinations are accepted in this order.
+  if(v2?(!Array.isArray(o.hosts)||o.hosts.length!==2||o.hosts[0]!==ROUTINE_MEDIA_HOST||o.hosts[1]!==ROUTINE_MEDIA_UK_HOST):o.host!==ROUTINE_MEDIA_HOST)throw Error('invalid routine destinations');
+  const allowedHosts=Object.freeze(v2?[ROUTINE_MEDIA_HOST,ROUTINE_MEDIA_UK_HOST]:[ROUTINE_MEDIA_HOST]);
+  return Object.freeze({epoch:o.epoch,host:ROUTINE_MEDIA_HOST,allowedHosts,ingestionEnabled:o.ingestionEnabled,executionEnabled:o.executionEnabled});
 }
 export async function readRoutineMediaPolicy(dir:string){
   const root=await lstat(dir);
@@ -49,7 +56,7 @@ export function createRoutineMediaAuthority(dir:string,now=Date.now){
     async ingestion(deadline:number):Promise<MediaPolicy>{
       const p=await current(),t=now();
       if(!p.ingestionEnabled||!Number.isSafeInteger(deadline)||!Number.isSafeInteger(t)||t<=0||deadline<=t||deadline-t>ROUTINE_REQUEST_MS)throw Error('routine ingestion disabled');
-      return Object.freeze({enabled:true,epoch:p.epoch,host:p.host,expiresAt:deadline});
+      return Object.freeze({enabled:true,epoch:p.epoch,host:p.host,allowedHosts:p.allowedHosts,expiresAt:deadline});
     },
     async executionEpoch(){
       try{const p=await current();return p.executionEnabled?p.epoch:null;}catch{return null;}
