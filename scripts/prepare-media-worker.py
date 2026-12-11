@@ -16,8 +16,8 @@ import zipfile
 
 WHEEL_SHA = "42d63be3af4f9b951b199b0a9d23365d37ab14687e6d77b74940432c8515c4ca"
 SOURCE = {
-    "normalize_image.py": "a0b53f7ce42553c4e5062632fbbac99d6e002a73",
-    "test_normalize_image.py": "ae54c9303cb9721da9b922dca9a3bc775549cd98",
+    "normalize_image.py": "b8ec6a973023bd9e2d5d33924d963bbe41c2a6fe",
+    "test_normalize_image.py": "28ef57680b6ed3459b951e4d800fabd93e7f5844",
 }
 MAX_WHEEL = 32 * 1024 * 1024
 MAX_EXTRACTED = 128 * 1024 * 1024

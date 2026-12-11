@@ -4,14 +4,21 @@ const ACTOR='smm-owner', WORKSPACE='smm-owner-workspace';
 export const MEDIA_INGEST_SCOPE='social:media:ingest';
 const MAX=5*1024*1024, PIXELS=16_000_000, TTL=24*60*60*1000;
 type Mime='image/png'|'image/jpeg';
+type InputMime=Mime|'image/webp';
+const failureStages=['ENTRY','INPUT','INITIAL_AUTH','INITIAL_GATE','TARGET','DOWNLOAD','DOWNLOADED_BYTES','AFTER_DOWNLOAD_AUTH','AFTER_DOWNLOAD_GATE','NORMALIZER_SOCKET','NORMALIZER_OUTPUT','BEFORE_STORE_AUTH','BEFORE_STORE_GATE','STORE','AFTER_STORE_AUTH','AFTER_STORE_GATE','RECEIPT'] as const;
+export type MediaFailureStage=typeof failureStages[number];
+export class MediaIngestionFailure extends Error {
+  readonly stage:MediaFailureStage;
+  constructor(stage:string){super('Image ingestion unavailable or rejected. Do not retry automatically.');this.stage=failureStages.find(s=>s===stage)??'ENTRY';}
+}
 export type MediaAccess=Readonly<{context:{actorId:string;workspaceId:string;channel:string};scopes:readonly string[]}>;
 export type MediaPolicy=Readonly<{enabled:boolean;epoch:string;host:string;expiresAt:number}>;
-type Reference={download_url:string;file_id:string;mime_type?:Mime;file_name?:string};
+type Reference={download_url:string;file_id:string;mime_type?:InputMime;file_name?:string};
 type Normalized=Readonly<{bytes:Uint8Array;mime:Mime;width:number;height:number}>;
 type Asset=Readonly<{workspaceId:string;expiresAt:number;image:{assetId:string;sha256:string;byteLength:number;mime:Mime;width:number;height:number;altText:string}}>;
-export type MediaDependencies={authorize:()=>Promise<MediaAccess>;readPolicy:()=>Promise<MediaPolicy>;retrieve:(url:string,hosts:readonly string[],mime?:Mime)=>Promise<{bytes:Uint8Array;mime:Mime}>;normalize:(bytes:Buffer)=>Promise<Uint8Array>;parseNormalized:(output:Uint8Array)=>Normalized;persist:(workspaceId:string,input:Normalized&{altText:string},ttlMs:number)=>Promise<Asset>;now?:()=>number};
+export type MediaDependencies={authorize:()=>Promise<MediaAccess>;readPolicy:()=>Promise<MediaPolicy>;retrieve:(url:string,hosts:readonly string[],mime?:InputMime)=>Promise<{bytes:Uint8Array;mime:InputMime}>;normalize:(bytes:Buffer)=>Promise<Uint8Array>;parseNormalized:(output:Uint8Array)=>Normalized;persist:(workspaceId:string,input:Normalized&{altText:string},ttlMs:number)=>Promise<Asset>;now?:()=>number};
 import { createHash } from 'node:crypto';
-const mime=(v:unknown):v is Mime=>v==='image/png'||v==='image/jpeg';
+const mime=(v:unknown):v is InputMime=>v==='image/png'||v==='image/jpeg'||v==='image/webp';
 const pos=(n:unknown):n is number=>typeof n==='number'&&Number.isSafeInteger(n)&&n>0;
 const uuid=(v:unknown):v is string=>typeof v==='string'&&/^[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/.test(v);
 const text=(v:unknown,max:number,empty=false):v is string=>typeof v==='string'&&(empty||!!v.trim())&&Array.from(v).length<=max&&!/[\p{Cf}\p{Cs}\x00-\x08\x0b-\x1f\x7f-\x9f]/u.test(v);
@@ -54,7 +61,7 @@ export function createMediaIngestion(deps:MediaDependencies){
       const output=await deps.normalize(Buffer.from(original.bytes));
       stage='NORMALIZER_OUTPUT';
       const result=deps.parseNormalized(output);
-      if(!(result.bytes instanceof Uint8Array)||!pos(result.bytes.byteLength)||result.bytes.byteLength>MAX||result.mime!==original.mime||!pos(result.width)||!pos(result.height)||result.width>PIXELS/result.height)throw Error('invalid normalization');
+      if(!(result.bytes instanceof Uint8Array)||!pos(result.bytes.byteLength)||result.bytes.byteLength>MAX||result.mime!==(original.mime==='image/webp'?'image/png':original.mime)||!pos(result.width)||!pos(result.height)||result.width>PIXELS/result.height)throw Error('invalid normalization');
       const normalized={bytes:Buffer.from(result.bytes),mime:result.mime,width:result.width,height:result.height,altText};
       const digest=createHash('sha256').update(normalized.bytes).digest('hex');
       // Fresh authorization and unchanged policy immediately before the only mutation.
@@ -68,6 +75,6 @@ export function createMediaIngestion(deps:MediaDependencies){
       const i=asset.image;
       if(asset.workspaceId!==WORKSPACE||!uuid(i.assetId)||i.sha256!==digest||i.byteLength!==normalized.bytes.byteLength||i.mime!==normalized.mime||i.width!==normalized.width||i.height!==normalized.height||i.altText!==altText||!pos(asset.expiresAt)||asset.expiresAt<=now()||asset.expiresAt>now()+TTL||asset.expiresAt<started)throw Error('invalid receipt');
       return {assetId:i.assetId,sha256:i.sha256,byteLength:i.byteLength,mime:i.mime,width:i.width,height:i.height,altText:i.altText,expiresAt:asset.expiresAt,normalized:true,publicationEnabled:false,provenanceVerified:false};
-    }catch{console.error('MEDIA_INGEST_REJECTED stage='+stage);throw Error('Image ingestion unavailable or rejected. Do not retry automatically.');}finally{busy=false;}
+    }catch{console.error('MEDIA_INGEST_REJECTED stage='+stage);throw new MediaIngestionFailure(stage);}finally{busy=false;}
   };
 }
