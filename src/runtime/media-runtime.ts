@@ -6,6 +6,7 @@ import { join,resolve } from 'node:path';
 import { createMediaPipeline } from '../service/media-pipeline.ts';
 import { createSocketImageRunner } from '../service/socket-image-runner.ts';
 import type { MediaDependencies,MediaPolicy } from '../service/media-ingestion.ts';
+import { ROUTINE_REQUEST_MS } from './routine-media-policy.ts';
 export const MEDIA_SOCKET='/run/smm-media-staging/normalize.sock';
 export const MEDIA_GATE='media-ingestion.json';
 export const MEDIA_ROOT='media-assets';
@@ -45,15 +46,16 @@ export async function assertMediaSocket(){
   if(!parent.isDirectory()||parent.uid!==0||(parent.mode&0o022)!==0||await realpath(dir)!==dir||!socket.isSocket()||socket.uid!==process.getuid?.()||(socket.mode&0o7777)!==0o600)throw Error('unsafe media socket');
 }
 // Internal test seam: real runtime always supplies the reviewed retriever and fixed socket.
-type Inputs=Pick<MediaDependencies,'retrieve'|'normalize'|'now'>&{checkReady?:()=>Promise<void>};
+type Inputs=Pick<MediaDependencies,'retrieve'|'normalize'|'now'>&{checkReady?:()=>Promise<void>;routinePolicy?:(deadline:number)=>Promise<MediaPolicy>};
 export async function createMediaRuntime(dir:string,inputs:Inputs){
   await checkPrivateDir(dir);
   const now=inputs.now??Date.now;
   let closed=false, faulted=false, active:Promise<unknown>|undefined;
+  let requestDeadline=0;
   const pipeline=await createMediaPipeline({root:join(dir,MEDIA_ROOT),retrieve:inputs.retrieve,normalize:inputs.normalize,now,readPolicy:async()=>{
     if(closed||faulted){console.error('MEDIA_RUNTIME_NOT_READY');throw Error('media runtime unavailable');}
     let gate:MediaPolicy;
-    try{gate=await readMediaGate(dir,now());}catch{console.error('MEDIA_GATE_REJECTED');throw Error('media gate unavailable');}
+    try{gate=inputs.routinePolicy?await inputs.routinePolicy(requestDeadline):await readMediaGate(dir,now());}catch{console.error('MEDIA_GATE_REJECTED');throw Error('media gate unavailable');}
     try{await inputs.checkReady?.();}catch{console.error('MEDIA_SOCKET_REJECTED');throw Error('media socket unavailable');}
     return gate;
   }});
@@ -70,15 +72,19 @@ export async function createMediaRuntime(dir:string,inputs:Inputs){
   }
   const timer=setInterval(()=>{void maintain();},SWEEP_MS);timer.unref();
   return Object.freeze({
-    ingest:(input:unknown,authorize:MediaDependencies['authorize'])=>exclusive(()=>{if(faulted)throw Error('media runtime unavailable');return pipeline.ingest(input,authorize);}),
+    ingest:(input:unknown,authorize:MediaDependencies['authorize'])=>exclusive(async()=>{
+      if(faulted)throw Error('media runtime unavailable');
+      requestDeadline=now()+ROUTINE_REQUEST_MS;
+      try{return await pipeline.ingest(input,authorize);}finally{requestDeadline=0;}
+    }),
     // Internal only; no MCP registration.
     maintain,
     close:async()=>{closed=true;clearInterval(timer);await active?.catch(()=>{});}
   });
 }
-export async function createGatewayMediaRuntime(dir:string,retrieve:MediaDependencies['retrieve']){
+export async function createGatewayMediaRuntime(dir:string,retrieve:MediaDependencies['retrieve'],routinePolicy?:Inputs['routinePolicy']){
   const run=createSocketImageRunner(MEDIA_SOCKET);
   // Discovery/status remain available while the receive gate or socket is absent.
   // No remote download until the private gate AND socket pass the readiness check.
-  return createMediaRuntime(dir,{retrieve,checkReady:assertMediaSocket,normalize:async bytes=>{await assertMediaSocket();return run(bytes);}});
+  return createMediaRuntime(dir,{retrieve,routinePolicy,checkReady:assertMediaSocket,normalize:async bytes=>{await assertMediaSocket();return run(bytes);}});
 }

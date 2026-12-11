@@ -1,0 +1,17 @@
+# Routine integrated media policy
+
+This candidate removes routine SSH actions, not owner consent. The existing private multimedia directory contains a single operator-created routine-media.json (0600, regular single-link file; directory 0700). It has exact canonical JSON fields:
+
+```json
+{"mode":"owner-confirmed-media-v1","epoch":"<fresh 64 lower-case hex characters>","host":"oaisdmntprnortheu.blob.core.windows.net","ingestionEnabled":true,"executionEnabled":true}
+```
+
+This is a deployment prerequisite, not a new secret or a new connection. Use a fresh random epoch on every policy replacement or reactivation. Remove the file or disable the relevant flag to stop new work and invalidate authority at the next checkpoint. Never restore an old epoch. No network or browser route can create or change this file.
+
+The integrated mode has no fallback to the old temporary media-ingestion.json or image-execution.json. Existing legacy standalone modes still use their own temporary gates. Close old gate files before deployment and preserve rollback evidence privately; do not renew them during normal operation.
+
+Ingestion still requires fresh exact owner OAuth with social:media:ingest, a real attached file reference, exact approved host, HTTPS/DNS validation, normalization socket, size/pixel/quota limits and private TTL. Each call has a fixed 120-second deadline. The policy is re-read at every existing checkpoint, and a change or an observed invalidation prevents continuing.
+
+Execution still requires the separate owner review and explicit per-plan authorization, unchanged exact content/account/hash, fresh OAuth social:apply, a durable one-use grant bounded by ten minutes and draft expiry, an exclusive durable claim, and the original provider sequence. The execution epoch is process-local, derived from the operator epoch and an in-memory boot nonce. Restart invalidates outstanding grants. Revocation is checked before each external stage; it cannot undo an already accepted provider request. No automatic retries. A browser page may record authorization but cannot publish.
+
+Deployment must validate CI and an isolated end-to-end synthetic smoke (including policy absence, disabling, cross-action challenge, grant expiry and no provider calls), then confirm one session in the actual browser. No new LinkedIn publication is needed just to certify this change. Production is unchanged until an explicit operator deployment.

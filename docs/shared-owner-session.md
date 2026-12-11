@@ -6,4 +6,4 @@ All three owner pages use the same host-only Secure/HttpOnly/SameSite=Strict ses
 
 No migration, restart, production deployment, or LinkedIn operation is performed by this commit. Production rollout requires green CI and an isolated browser smoke test with the existing approval key. After successful deployment, old multimedia keys can be retired in a separate reviewed migration; do not delete recovery configuration before validating rollback.
 
-Manual media/execution gate removal is NOT implemented here. A later bounded owner-authorized workflow must replace those operator gates without bypassing the exact-file, grant, expiry, fresh OAuth, ledger and provider checks. Never open publication globally or silently renew an approval.
+The integrated runtime now uses a one-time operator policy (see routine-media-policy.md), not per-post SSH gate files. Exact-file, grant, expiry, fresh OAuth, ledger and provider checks still apply. The private routine policy is a kill switch and never a grant. Legacy isolated modes retain their short-lived gate files.

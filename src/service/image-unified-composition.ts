@@ -15,7 +15,7 @@ import { readOwnerEnrollment } from '../providers/linkedin-enrollment-reader.ts'
 import { registerUnifiedImageTools } from '../mcp/image-unified-tools.ts';
 import { OwnerImageWeb } from '../runtime/owner-image-web.ts';
 import { OwnerImageExecutionWeb } from '../runtime/owner-image-execution-web.ts';
-import { readImageExecutionEpoch } from '../runtime/image-execution-gate.ts';
+import { createRoutineMediaAuthority } from '../runtime/routine-media-policy.ts';
 import { createGatewayMediaRuntime,MEDIA_ROOT } from '../runtime/media-runtime.ts';
 import { retrieveChatGPTImage } from '../providers/chatgpt-image-download.ts';
 import type { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
@@ -36,11 +36,12 @@ export async function createUnifiedImageComposition(d:Dependencies){
   const readPlan=(w:string,id:string,p:string)=>drafts.read(w,id,p);
   const draftService=new LinkedInImageDraftService({drafts,assets,resolveAccount});
   const owner=new OwnerImageApprovalService({sessions:d.reviewSessions,readPlan,assets,ledger:reviews,resolveAccount});
+  const routine=createRoutineMediaAuthority(d.directory);
   const authority=createOwnerImageExecutionAuthority({sessions:d.executionSessions,readPlan,assets,reviews:d.reviewPort,
-    grants:d.grants,resolveAccount,readActiveEpoch:()=>readImageExecutionEpoch(d.directory)});
+    grants:d.grants,resolveAccount,readActiveEpoch:routine.executionEpoch});
   const reviewWeb=new OwnerImageWeb(d.reviewSessions,owner,IMAGE_UNIFIED_ORIGIN,d.sharedOwnerSession===true);
   const executionWeb=new OwnerImageExecutionWeb(d.executionSessions,authority,IMAGE_UNIFIED_ORIGIN,d.sharedOwnerSession===true);
-  const media=await createGatewayMediaRuntime(d.directory,retrieveChatGPTImage);
+  const media=await createGatewayMediaRuntime(d.directory,retrieveChatGPTImage,routine.ingestion);
   let closed=false;
   return Object.freeze({
     register(server:McpServer,authorize:()=>Promise<ImageExecutionAccess>){

@@ -33,7 +33,7 @@ function sessionToken(cookie:string|undefined,cookieName:string){
   const token=values[0].slice(cookieName.length+1);return hash(token)?token:undefined;
 }
 function loginPage(d:string,p:string){
-  return reply(200,page('Acceso a la revisión multimedia','<p>Utiliza la clave del propietario.</p><form method="post" action="/owner/image/login"><input type="hidden" name="draftId" value="'+d+'"><input type="hidden" name="planId" value="'+p+'"><label for="password">Clave de revisión</label><input id="password" type="password" name="password" autocomplete="current-password" maxlength="64" required><button type="submit">Acceder</button></form>'));
+  return reply(200,page('Acceso a la revisión multimedia','<p>Utiliza la clave del propietario.</p><form method="post" action="/owner/image/login"><input type="hidden" name="draftId" value="'+d+'"><input type="hidden" name="planId" value="'+p+'"><label for="password">Clave del propietario</label><input id="password" type="password" name="password" autocomplete="current-password" maxlength="64" required><button type="submit">Acceder</button></form>'));
 }
 export class OwnerImageWeb{
   #sessions:OwnerSessionPort;
@@ -86,7 +86,7 @@ export class OwnerImageWeb{
         if(evidence.state!=='reviewed'||evidence.executionEligible!==false||
           evidence.draftId!==d||evidence.planId!==p||evidence.hash!==h)throw Error('unexpected review evidence');
         if(!this.#shared)this.#sessions.logout(t);
-        return reply(200,page('Revisión registrada','<p>La evidencia de revisión está registrada. La publicación multimedia permanece desactivada. No se ha enviado contenido a LinkedIn.</p>'),
+        return reply(200,page('Revisión registrada','<p>La evidencia de revisión está registrada. No se ha enviado contenido a LinkedIn.</p>'+(this.#shared?'<p><a href="/owner/image/execution-review?draftId='+d+'&amp;planId='+p+'">Continuar a la autorización de publicación</a></p>':'<p>La publicación multimedia permanece desactivada.</p>')),
           this.#shared?{}:{'set-cookie':cookieName+'='+cookieAttrs+'0'});
       }
       return denied();
