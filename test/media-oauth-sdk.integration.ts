@@ -29,8 +29,8 @@ test('real SDK advertises ingestion to read grant, challenges missing scope, and
  const normalized=Buffer.concat([Buffer.from(JSON.stringify({mime:'image/png',width:1,height:1,byteLength:png.length})+'\n'),png]);
  // Pin gate expiry across all authorization rechecks.
  const expiry=Date.now()+60000;
- let downloads=0;
- const stablePipeline=await createMediaPipeline({root,readPolicy:async()=>({enabled:true,epoch:'sdk-lab',host:'files.example.test',expiresAt:expiry}),retrieve:async()=>{downloads++;return {bytes:png,mime:'image/png'}},normalize:async()=>normalized});
+ let downloads=0;let downloadedMime:'image/png'|'image/webp'='image/png';
+ const stablePipeline=await createMediaPipeline({root,readPolicy:async()=>({enabled:true,epoch:'sdk-lab',host:'files.example.test',expiresAt:expiry}),retrieve:async()=>{downloads++;return {bytes:png,mime:downloadedMime}},normalize:async()=>normalized});
  const policy=new McpResourcePolicy({resource,issuer},{connectionOnly:true,draftOnly:true,mediaOnly:true,introspect:async t=>({active:t==='media-token'||t==='read-token'||t==='mixed-token',iss:issuer,sub:'owner',aud:resource,exp:Math.floor(Date.now()/1000)+60,scope:t==='media-token'?scopes.join(' '):t==='mixed-token'?scopes.join(' ')+' social:apply':'social:read'}),resolveBinding:async()=>({actorId:'smm-owner',workspaceId:'smm-owner-workspace',enabled:true})});
  const forbidden=new Proxy({} as PublicationService,{get(){throw Error('publication must never be reached')}});
  server=await startOAuthHttpLab(forbidden,policy,{connectionOnly:true,draftOnly:true,mediaIngestion:stablePipeline});
@@ -58,5 +58,12 @@ test('real SDK advertises ingestion to read grant, challenges missing scope, and
  const r=await rpc('media-token','tools/call',{name:'social_ingest_image',arguments:args});assert.equal(r.status,200);assert.notEqual(r.json.result.isError,true);
  const asset=JSON.parse(r.json.result.content[0].text);assert.equal(asset.publicationEnabled,false);assert.equal((await stablePipeline.readForReview(asset.assetId)).meta.image.sha256,asset.sha256);
  assert.equal((await readdir(root)).length,1);assert.equal(downloads,1);
+ downloadedMime='image/webp';
+ const webp=await rpc('media-token','tools/call',{name:'social_ingest_image',arguments:{...args,image:{...args.image,mime_type:'image/webp'}}});
+ assert.equal(webp.status,200);assert.notEqual(webp.json.result.isError,true);
+ const converted=JSON.parse(webp.json.result.content[0].text);assert.equal(converted.mime,'image/png');assert.equal(converted.publicationEnabled,false);
+ const deniedTarget=await rpc('media-token','tools/call',{name:'social_ingest_image',arguments:{...args,image:{...args.image,download_url:'https://unapproved.example.test/image?token=PRIVATE_SENTINEL'}}});
+ assert.equal(deniedTarget.json.result.isError,true);assert.match(deniedTarget.json.result.content[0].text,/Stage: TARGET/);assert.doesNotMatch(deniedTarget.json.result.content[0].text,/PRIVATE_SENTINEL/);
+ assert.equal(downloads,2);assert.equal((await readdir(root)).length,2);
  }finally{await server?.close();await rm(root,{recursive:true,force:true});}
 });
