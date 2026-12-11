@@ -32,6 +32,8 @@ No paid social management subscription is required by design. External API acces
 
 LinkedIn personal text publishing: first end-to-end production pilot completed on 2026-12-04 using the ChatGPT MCP connection, separate owner approval and official LinkedIn API. The provider accepted the submission, a subsequent receipt lookup returned the same accepted state, and the owner confirmed visibility on their profile. This is a scoped operational milestone, not an external security certification. See [production pilot evidence and limitations](docs/linkedin-production-pilot.md).
 
-Scheduling, media uploads, company pages, additional networks, analytics and commercial opportunity workflows are not certified by this pilot.
+LinkedIn personal single-image publishing: the integrated ChatGPT MCP received and normalized an actual attached image, created and previewed the exact draft, recorded separate owner review and execution authorization, and received provider acceptance on 2026-12-11. The durable execution receipt was read back; independent visual confirmation of that image post remains pending. The simplified production workflow subsequently passed fresh attachment ingestion without per-operation SSH and owner-confirmed single-password review and execution authorization. See [production milestone](docs/linkedin-multimedia-milestone.md), [owner session](docs/shared-owner-session.md) and [routine policy](docs/routine-media-policy.md).
+
+Scheduling, multiple-image posts, video, company pages, additional networks, analytics and commercial opportunity workflows are outside this certified scope. This milestone is not an external security certification or general availability release.
 
 Do not store tokens, CVs, personal contact data, prospect records, customer data or deployment secrets in this public repository.
