@@ -7,6 +7,7 @@ import { OwnerWeb } from '../src/runtime/owner-web.ts';
 import { OwnerImageWeb } from '../src/runtime/owner-image-web.ts';
 import { OwnerImageExecutionWeb } from '../src/runtime/owner-image-execution-web.ts';
 import { stripOwnerCookie } from '../src/runtime/owner-ingress.ts';
+import { IMAGE_REVIEW_HEADERS } from '../src/runtime/owner-image-review.ts';
 const origin='https://social.kairoseth.com',password='b'.repeat(64),hash='a'.repeat(64);
 const ids={draftId:'12345678-1234-4234-8234-123456789abc',planId:'22345678-1234-4234-8234-123456789abc'};
 const form='application/x-www-form-urlencoded';
@@ -40,7 +41,7 @@ test('shared browser session moves from text to image review and execution with 
     review:async()=>({...b,account:'linkedin-personal',text:'Synthetic',visibility:'PUBLIC' as const}),
     approve:async()=>({...b,state:'approved' as const})
   },true);
-  const render=(csrf:string)=>({status:200,headers:{},body:'<input name="csrf" value="'+csrf+'">'});
+  const render=(csrf:string)=>({status:200,headers:IMAGE_REVIEW_HEADERS,body:'<input name="csrf" value="'+csrf+'">'});
   const imageWeb=new OwnerImageWeb(review,{
     review:async(_c,t)=>render(review.issue(t,b)),
     approve:async(_c,t,d,p,h,csrf)=>{if(!review.consume(t,csrf,{draftId:d,planId:p,hash:h}))throw Error('denied');reviews++;return {...ids,hash,state:'reviewed' as const,executionEligible:false as const};}
