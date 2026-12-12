@@ -12,6 +12,28 @@ for bin in /usr/bin/node /usr/bin/ffmpeg /usr/bin/ffprobe /usr/bin/systemd-run; 
   [[ -x "$bin" && "$(readlink -f "$bin")" == /usr/bin/* ]]
 done
 [[ "$(readlink -f /lib)" == /usr/lib ]]
+# The host programs are trusted package binaries. Verify their dependency closure
+# with a clean environment before reusing only the loader index in the chroot.
+for bin in /usr/bin/node /usr/bin/ffprobe /usr/bin/ffmpeg; do
+  deps="$(env -i PATH=/usr/bin:/bin LC_ALL=C /usr/bin/ldd "$bin")"
+  if grep -q 'not found' <<< "$deps"; then
+    echo "VIDEO_HOST_DEPENDENCY_MISSING=$(basename "$bin")" >&2
+    exit 1
+  fi
+  while IFS= read -r lib; do
+    real="$(readlink -f -- "$lib")"
+    case "$real" in
+      /usr/lib/*|/usr/lib64/*) ;;
+      *) echo VIDEO_HOST_DEPENDENCY_OUTSIDE_REVIEWED_ROOT >&2; exit 1 ;;
+    esac
+    [[ -f "$real" ]]
+  done < <(awk '{if ($2=="=>" && $3 ~ /^\//) print $3; else if ($1 ~ /^\//) print $1}' <<< "$deps")
+done
+[[ -f /etc/ld.so.cache && ! -L /etc/ld.so.cache ]]
+[[ "$(stat -c %u /etc/ld.so.cache)" == 0 ]]
+cache_mode="$(stat -c %a /etc/ld.so.cache)"
+(( (8#$cache_mode & 022) == 0 ))
+echo VIDEO_HOST_DEPENDENCY_PREFLIGHT_OK
 sudo -v
 scratch="$(mktemp -d)"
 lab=""
@@ -79,11 +101,18 @@ for p in "${files[@]}"; do
   sudo install -D -m 0444 "$scratch/$p" "$root/app/$p"
 done
 sudo install -m 0444 "$scratch/package.json" "$root/app/package.json"
+# Ubuntu BLAS/LAPACK alternatives may resolve through the loader cache rather
+# than default multiarch directories. Copy only this root-owned binary index,
+# never /etc/ld.so.conf, /etc/alternatives or the host /etc directory.
+sudo install -o root -g root -m 0444 /etc/ld.so.cache "$root/etc/ld.so.cache"
+sudo cmp -s /etc/ld.so.cache "$root/etc/ld.so.cache"
+echo VIDEO_PRIVATE_LOADER_CACHE_READY
 sudo install -m 0444 "$scratch/source.mp4" "$root/input/source.mp4"
 echo "REVISION=$rev"
 echo VIDEO_SYNTHETIC_FIXTURE_READY
 # Only read-only OS binary/library trees and the fixed synthetic input are visible.
 # No production paths, host home, host /etc, credentials, or network are bound.
+# The private loader index is a copied data file, not a host configuration mount.
 sudo systemd-run --quiet --wait --pipe --collect --unit="$unit" \
   -p Type=exec \
   -p "RootDirectory=$root" \
