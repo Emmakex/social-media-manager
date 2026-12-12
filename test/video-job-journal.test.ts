@@ -81,3 +81,29 @@ test('rejects insecure root and symlink database',async()=>{
     await assert.rejects(openVideoJobJournalCandidate(root));
   });
 });
+
+test('read-only status cannot create a database or mutate any existing job',async()=>{
+  await rootTest(async root=>{
+    const dbPath=join(root,'video-jobs.sqlite');
+    await assert.rejects(openVideoJobJournalCandidate(root,()=>1000,true));
+    await assert.rejects(stat(dbPath));
+    const a=await openVideoJobJournalCandidate(root,()=>1000);
+    const b=await openVideoJobJournalCandidate(root,()=>1001,true);
+    try{
+      assert.equal(b.status().state,'idle');
+      assert.throws(()=>b.submit(sha,size));
+      const q=a.submit(sha,size);
+      assert.equal(b.status().state,'queued');
+      assert.throws(()=>b.claim(q.jobId));
+      assert.throws(()=>b.recoverAfterWorkerStopped(q.jobId));
+      const c=a.claim(q.jobId);
+      assert.equal(b.status().state,'claimed');
+      assert.throws(()=>b.complete(q.jobId,c.claimToken,receipt(q)));
+      assert.throws(()=>b.failAfterWorkerStopped(q.jobId,c.claimToken));
+      a.complete(q.jobId,c.claimToken,receipt(q));
+      assert.equal(b.status().state,'validated');
+      assert.throws(()=>b.releaseAfterDeletion(q.jobId));
+      assert.equal(a.status().state,'validated');
+    }finally{b.close();a.close();}
+  });
+});
