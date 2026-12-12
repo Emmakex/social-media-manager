@@ -1,0 +1,18 @@
+# Candidate only; not enabled until installation and UID review.
+[Unit]
+Description=Private SMM redacted video status socket
+
+[Socket]
+ListenStream=/run/smm-video-status.sock
+Accept=yes
+SocketUser=ubuntu
+SocketGroup=root
+SocketMode=0600
+RemoveOnStop=yes
+MaxConnections=2
+Backlog=2
+TriggerLimitIntervalSec=30s
+TriggerLimitBurst=20
+
+[Install]
+WantedBy=sockets.target
