@@ -4,6 +4,7 @@
 set -Eeuo pipefail
 umask 077
 export SYSTEMD_PAGER=cat
+export LC_ALL=C
 [[ "$(id -u)" != 0 && "$#" == 1 && "$1" == retire-unused-stage ]]
 repo="$(git rev-parse --show-toplevel)"
 rev="$(git -C "$repo" rev-parse HEAD)"
