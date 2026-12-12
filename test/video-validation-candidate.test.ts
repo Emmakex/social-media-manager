@@ -6,7 +6,7 @@ import { createHash } from 'node:crypto';
 import { mkdtemp,readFile,rm,symlink } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { validateVideoProbeCandidate,validateStagedVideoCandidate,probeArgsCandidate,decodeArgsCandidate } from '../src/runtime/video-validation-candidate.ts';
+import { validateVideoProbeCandidate,validateStagedVideoCandidate,probeArgsCandidate,decodeArgsCandidate,VideoValidationFailure } from '../src/runtime/video-validation-candidate.ts';
 const size=150_000_000;
 const fixture=()=>({format:{format_name:'mov,mp4,m4a,3gp,3g2,mj2',nb_streams:2,size:String(size),duration:'243.000000'},
   streams:[{index:0,codec_type:'video',codec_name:'h264',width:1080,height:1920,avg_frame_rate:'24/1',duration:'243.000000',disposition:{attached_pic:0}},
@@ -47,10 +47,15 @@ test('native synthetic MP4 full decode preserves exact source digest', {skip:!na
     const result=await validateStagedVideoCandidate(path,original.length,sha);
     assert.equal(result.decoderVerified,true);assert.equal(result.publicationEnabled,false);assert.equal(result.sha256,sha);
     assert.deepEqual(await readFile(path),original);
-    await assert.rejects(validateStagedVideoCandidate(path,original.length,'0'.repeat(64)));
+    await assert.rejects(validateStagedVideoCandidate(path,original.length,'0'.repeat(64)),(e:unknown)=>e instanceof VideoValidationFailure&&e.stage==='initial-digest');
     const alias=join(root,'alias.mp4');await symlink(path,alias);
-    await assert.rejects(validateStagedVideoCandidate(alias,original.length,sha));
+    await assert.rejects(validateStagedVideoCandidate(alias,original.length,sha),(e:unknown)=>e instanceof VideoValidationFailure&&e.stage==='open');
     const c=new AbortController();c.abort();
     await assert.rejects(validateStagedVideoCandidate(path,original.length,sha,c.signal));
   }finally{await rm(root,{recursive:true,force:true});}
+});
+
+test('redacted stage diagnostics reject invalid arguments before native execution',async()=>{
+  await assert.rejects(validateStagedVideoCandidate('/not-used',0,'0'.repeat(64)),(e:unknown)=>
+    e instanceof VideoValidationFailure&&e.stage==='arguments'&&e.message==='video validation rejected or unavailable');
 });
