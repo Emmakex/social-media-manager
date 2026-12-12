@@ -1,0 +1,9 @@
+# Private video worker handoff candidate
+
+The public gateway currently bounds integrated MCP requests to 120 seconds. Native video validation can require up to 315 seconds plus hashing. Do not extend the public request timeout to wait for decoding. A future private broker will submit a job, return an opaque identifier, and expose owner-bound status separately.
+
+The new offline message contract uses version 1 canonical UTF-8 JSON, at most 4096 bytes, random 256-bit job identifiers, exact SHA-256, byte length and a 360-second worker deadline. The worker must receive a fixed read-only /input/source.mp4 through an independently controlled mount. The request accepts no paths, URLs, credentials or command text. Receipts must bind the exact job, digest and length, include strictly bounded validated media metadata, and explicitly deny publication. A receipt is not a signature, provenance proof or permission to upload.
+
+The process-local mailbox admits one active job and a single exact successful completion, rejects expired/mismatched receipts, and does not silently clear an expired job. It is not a persistent queue or an IPC implementation. Abandonment is only for a trusted controller after confirming the old worker has stopped; the current prototype does not enforce that confirmation itself. No gateway registration or native execution is introduced. Tests cover strict schemas, round trips, malformed frames, deadline and replay behavior.
+
+Before activation, implement private authenticated local transport, immutable per-job input handoff, durable exclusive job claims, restart reconciliation, filesystem quota and cleanup, owner-bound MCP submission/status and negative sandbox tests. Keep download authority and validation deadline distinct; neither permits publication. The synthetic OVH decode passed at 7b8eb794d24b280a75cba33e0f8c810be2d68e78, but no real video or permanent broker has yet been certified.
