@@ -67,11 +67,13 @@ function runNative(exe:string,args:string[],fd:number,ms:number,signal?:AbortSig
     const timer=setTimeout(stop,ms);
     const cleanup=()=>{clearTimeout(timer);signal?.removeEventListener('abort',stop);};
     signal?.addEventListener('abort',stop,{once:true});if(signal?.aborted)stop();
-    child.stdout.on('data',(b:Buffer)=>{
+    const stdout=child.stdout;
+    if(!stdout)stop();
+    stdout?.on('data',(b:Buffer)=>{
       if(failed)return;
       total+=b.length;if(total>OUTPUT_MAX){stop();return;}chunks.push(Buffer.from(b));
     });
-    child.stdout.on('error',stop);
+    stdout?.on('error',stop);
     child.once('error',()=>{cleanup();reject(Error('video validation rejected or unavailable'));});
     child.once('close',(code,why)=>{
       cleanup();
