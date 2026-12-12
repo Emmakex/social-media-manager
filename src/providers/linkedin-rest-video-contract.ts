@@ -3,6 +3,15 @@
 export const VIDEO_VERSION='202610';
 export const VIDEO_MAX_BYTES=20*1024*1024;
 const PART_MAX=4*1024*1024;
+// Explicit offline profile; the existing default stays unchanged. No runtime
+// may infer an expanded policy from a provider response or attachment size.
+export const VIDEO_LARGE_OFFLINE_MAX_BYTES=160*1024*1024;
+export type VideoContractProfile='small-offline'|'large-offline';
+function maxBytes(profile:VideoContractProfile):number{
+  if(profile==='small-offline')return VIDEO_MAX_BYTES;
+  if(profile==='large-offline')return VIDEO_LARGE_OFFLINE_MAX_BYTES;
+  return reject();
+}
 const headers=Object.freeze({'content-type':'application/json','linkedin-version':VIDEO_VERSION,'x-restli-protocol-version':'2.0.0'});
 const api='https://api.linkedin.com/rest/videos';
 function reject():never{throw Error('VIDEO_CONTRACT_REJECTED');}
@@ -40,13 +49,13 @@ function capability(v:unknown):string{
 function jsonRequest(url:string,body:unknown){
   return Object.freeze({url,method:'POST' as const,headers,body:JSON.stringify(body),contractOnly:true as const,publicationEnabled:false as const});
 }
-export function prepareVideoInitializeCandidate(owner:string,byteLength:number){
+export function prepareVideoInitializeCandidate(owner:string,byteLength:number,profile:VideoContractProfile='small-offline'){
   return jsonRequest(api+'?action=initializeUpload',{initializeUploadRequest:{
-    owner:personalUrn(owner),fileSizeBytes:integer(byteLength,1,VIDEO_MAX_BYTES),uploadCaptions:false,uploadThumbnail:false}});
+    owner:personalUrn(owner),fileSizeBytes:integer(byteLength,1,maxBytes(profile)),uploadCaptions:false,uploadThumbnail:false}});
 }
 export type VideoPart=Readonly<{firstByte:number;lastByte:number;uploadUrl:string}>;
-export function parseVideoInitialization(raw:unknown,byteLength:number,now:number){
-  integer(byteLength,1,VIDEO_MAX_BYTES);integer(now,1,Number.MAX_SAFE_INTEGER-1);
+export function parseVideoInitialization(raw:unknown,byteLength:number,now:number,profile:VideoContractProfile='small-offline'){
+  integer(byteLength,1,maxBytes(profile));integer(now,1,Number.MAX_SAFE_INTEGER-1);
   const v=record(record(raw).value);
   const video=videoUrn(v.video),expiresAt=integer(v.uploadUrlsExpireAt,now+1,Number.MAX_SAFE_INTEGER);
   const uploadToken=boundedOpaque(v.uploadToken,8192);
@@ -65,8 +74,8 @@ export function parseVideoInitialization(raw:unknown,byteLength:number,now:numbe
 }
 // Only synthetic observations are supported. Future runtime must bind authenticated
 // initializer response and byte digests to an exclusive durable claim before each PUT.
-export function prepareVideoPartCandidate(raw:unknown,bytes:Uint8Array,index:number,now:number){
-  const init=parseVideoInitialization(raw,bytes.byteLength,now);
+export function prepareVideoPartCandidate(raw:unknown,bytes:Uint8Array,index:number,now:number,profile:VideoContractProfile='small-offline'){
+  const init=parseVideoInitialization(raw,bytes.byteLength,now,profile);
   const p=init.parts[integer(index,0,init.parts.length-1)];
   return Object.freeze({url:p.uploadUrl,method:'PUT' as const,headers:Object.freeze({'content-type':'application/octet-stream'}),
     body:Buffer.from(bytes.subarray(p.firstByte,p.lastByte+1)),contractOnly:true as const,publicationEnabled:false as const});
@@ -78,8 +87,8 @@ function partId(v:unknown):string{
   if(!/^[A-Za-z0-9_./~+=-]{1,4096}$/.test(id))reject();
   return id;
 }
-export function prepareVideoFinalizeCandidate(raw:unknown,byteLength:number,observations:readonly PartObservation[],now:number){
-  const init=parseVideoInitialization(raw,byteLength,now);
+export function prepareVideoFinalizeCandidate(raw:unknown,byteLength:number,observations:readonly PartObservation[],now:number,profile:VideoContractProfile='small-offline'){
+  const init=parseVideoInitialization(raw,byteLength,now,profile);
   if(observations.length!==init.parts.length)reject();
   const ids:string[]=[];
   for(let i=0;i<observations.length;i++){
