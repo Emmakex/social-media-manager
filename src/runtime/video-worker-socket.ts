@@ -90,6 +90,17 @@ export async function startVideoWorkerSocketCandidate(root:string,handle:Handler
 }
 export async function requestVideoWorkerCandidate(root:string,request:VideoWorkerRequest,now=Date.now){
   const q=parseVideoWorkerRequest(request,now()),path=await endpoint(root);
+  return requestAt(path,q,now);
+}
+// Dedicated broker account only; systemd owns the fixed endpoint under /run.
+// This helper never starts a unit via sudo or accepts a caller-selected path.
+export async function requestSystemdVideoDecoderCandidate(request:VideoWorkerRequest,now=Date.now){
+  const q=parseVideoWorkerRequest(request,now());
+  const parent=await lstat('/run');
+  if(await realpath('/run')!=='/run'||!parent.isDirectory()||parent.uid!==0||(parent.mode&0o022)!==0)deny();
+  return requestAt('/run/smm-video-decoder.sock',q,now);
+}
+async function requestAt(path:string,q:VideoWorkerRequest,now:()=>number){
   await checkSocket(path);
   const socket=createConnection({path,allowHalfOpen:true});
   socket.on('error',()=>{});
