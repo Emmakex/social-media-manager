@@ -30,6 +30,7 @@ type Dependencies = {
   linkedInPublication?:boolean;
   integratedMedia?:boolean;
   videoReferenceProbe?:boolean;
+  videoStatus?:boolean;
 };
 type Failure = {ok:false;status:401|403;challenge:string};
 type Success = {ok:true;context:Context;scopes:readonly string[];compatibilityOnly?:true};
@@ -50,6 +51,7 @@ export class McpResourcePolicy {
     const u=httpsUrl(cfg.resource);
     httpsUrl(cfg.issuer);
     if(u.pathname!=='/mcp')throw Error('expected /mcp resource');
+    if(deps.videoStatus===true&&(!deps.videoReferenceProbe||!deps.integratedMedia))throw Error('video status requires video reference mode');
     if(deps.videoReferenceProbe===true&&deps.integratedMedia!==true)throw Error('video reference probe requires integrated multimedia');
     if(deps.integratedMedia&&(!deps.linkedInPublication||deps.retainedMediaCompatibility||deps.mediaOnly||deps.fileProbe||deps.byteProbe))throw Error('invalid integrated multimedia policy');
     if(deps.retainedMediaCompatibility&&(deps.mediaOnly||deps.fileProbe||deps.byteProbe))throw Error('invalid compatibility mode');
@@ -62,6 +64,7 @@ export class McpResourcePolicy {
     this.#deps=deps;
     this.#metadataUrl=u.origin+'/.well-known/oauth-protected-resource/mcp';
   }
+  get videoStatus(){return this.#deps.videoStatus===true;}
   get videoReferenceProbe(){return this.#deps.videoReferenceProbe===true;}
   get integratedMedia(){return this.#deps.integratedMedia===true;}
   get mediaOnly(){return this.#deps.mediaOnly===true;}
@@ -85,7 +88,7 @@ export class McpResourcePolicy {
   async authorize(header:string|undefined,tool?:string):Promise<Success|Failure>{
     // Initialization/discovery calls have no tool scope but still require a valid identity.
     if(this.linkedInDraftOnly&&tool!==undefined&&!['social_create_draft','social_preview_post'].includes(tool)&&!(this.#deps.retainedMediaCompatibility&&tool==='social_get_status'))return this.#deny(403);
-    const videoProbeTool=this.videoReferenceProbe&&tool==='social_check_video_reference';
+    const videoProbeTool=(this.videoReferenceProbe&&tool==='social_check_video_reference')||(this.videoStatus&&tool==='social_get_video_status');
     const imageTool=this.integratedMedia&&tool!==undefined&&Object.hasOwn(multimediaToolScopes,tool);
     if(this.linkedInPublication&&!imageTool&&!videoProbeTool&&tool!==undefined&&!['social_create_draft','social_preview_post','social_apply_publish','social_get_receipt'].includes(tool)&&!(this.#deps.retainedMediaCompatibility&&tool==='social_get_status'))return this.#deny(403);
     if(tool==='social_apply_publish'&&this.#deps.draftOnly)return this.#deny(403);
