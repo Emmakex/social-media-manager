@@ -1,0 +1,44 @@
+# Candidate only. Root image and fixed input require separate trusted provisioning.
+[Unit]
+Description=Isolated SMM video decoder instance
+CollectMode=inactive-or-failed
+
+[Service]
+Type=exec
+RootDirectory=/opt/smm-video-decoder/root
+WorkingDirectory=/app
+BindReadOnlyPaths=/var/lib/smm-video-broker/input/source.mp4:/input/source.mp4
+ExecStart=/usr/bin/node --experimental-strip-types /app/src/runtime/video-decoder-stdio.ts
+StandardInput=socket
+StandardOutput=socket
+StandardError=journal
+MountAPIVFS=yes
+DynamicUser=yes
+PrivateNetwork=yes
+RestrictAddressFamilies=AF_UNIX
+PrivateDevices=yes
+PrivateTmp=yes
+ProtectSystem=strict
+ProtectHome=yes
+NoNewPrivileges=yes
+CapabilityBoundingSet=
+AmbientCapabilities=
+RestrictSUIDSGID=yes
+RestrictNamespaces=yes
+LockPersonality=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectControlGroups=yes
+SystemCallArchitectures=native
+MemoryMax=768M
+MemorySwapMax=0
+CPUQuota=200%
+TasksMax=64
+LimitCORE=0
+LimitFSIZE=0
+RuntimeMaxSec=340s
+TimeoutStopSec=5s
+KillMode=control-group
+Restart=no
+UMask=0077
+Environment=LANG=C LC_ALL=C
