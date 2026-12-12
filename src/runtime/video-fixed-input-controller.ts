@@ -46,9 +46,10 @@ async function inspectInput(root:string){
 type Execute=(q:VideoWorkerRequest)=>Promise<unknown>;
 // The root and executor are trusted local configuration, never MCP arguments.
 // No deletion/recovery methods: an EOF is not proof of worker termination.
-export async function openVideoFixedInputControllerCandidate(root:string,execute:Execute,now=Date.now){
+export async function openVideoFixedInputControllerCandidate(root:string,execute:Execute,now=Date.now,journalRoot=root){
   await privateDir(root);await privateDir(join(root,'input'));
-  const journal=await openVideoJobJournalCandidate(root,now);
+  // A separate private journal root is used only by the operator's synthetic rehearsal.
+  const journal=await openVideoJobJournalCandidate(journalRoot,now);
   let busy=false,closed=false;
   async function exclusive<T>(fn:()=>Promise<T>){
     if(closed||busy)deny();busy=true;
