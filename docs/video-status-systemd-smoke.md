@@ -11,3 +11,23 @@ Expected: VIDEO_STATUS_GATEWAY_UID_VERIFIED, VIDEO_STATUS_SYNTHETIC_JOURNAL_READ
 ## First OVH attempt — 2026-12-12
 
 At revision 87dce65f721fb51d60ed5c99d1775820b4f2946f, the operator reported VIDEO_STATUS_GATEWAY_UID_VERIFIED and VIDEO_STATUS_SYNTHETIC_JOURNAL_READY, then sudo rejected the malformed argument --/usr/bin/node. VIDEO_STATUS_REHEARSAL_CLEANED was emitted. The source contained a missing space in the negative UID connection check. The command now uses a separate -- delimiter and /usr/bin/node argument, and an offline regression checks both sudo -u call sites as well as bash syntax. No permission or policy change is required. The actual cross-UID status query, write/input denial and mutation rejection have not yet been certified on OVH. The installed decoder remains the earlier staged revision; no gateway deployment or publication is requested.
+
+## Successful OVH status rehearsal — 2026-12-12
+
+Operator-reported successful terminal evidence at revision `7da6e4df082afb2e2a497a57d49e10dd4bb1f5bb`:
+
+```text
+VIDEO_STATUS_GATEWAY_UID_VERIFIED
+VIDEO_STATUS_SYNTHETIC_JOURNAL_READY
+VIDEO_STATUS_OTHER_UID_DENIED
+VIDEO_STATUS_GATEWAY_QUERY_OK
+VIDEO_STATUS_OS_WRITE_AND_INPUT_DENIED
+VIDEO_STATUS_MUTATION_DENIED
+VIDEO_STATUS_SYNTHETIC_JOURNAL_UNCHANGED
+NO_GATEWAY_CHANGE
+NO_REAL_VIDEO_TRANSFER
+NO_PUBLICATION
+VIDEO_STATUS_REHEARSAL_CLEANED
+```
+
+This confirms the synthetic cross-UID status-only socket, actual gateway UID verification, kernel-enforced read-only journal and inaccessible input sentinel, mutation rejection, unchanged synthetic journal digest and cleanup. The actual gateway process was not restarted. CI run 49020203771 was still in progress at initial verification. The temporary status endpoint has been removed. This is not a permanent status deployment or an OAuth/MCP end-to-end authorization test. The next step is permanent status-only provisioning with explicit owner-bound MCP registration, retaining disabled ingestion and publication. Real media intake, physical quota, broker lifecycle/recovery and provider upload remain unimplemented in production. No merge or deployment was performed by this documentation change.
