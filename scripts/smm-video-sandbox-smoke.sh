@@ -13,7 +13,8 @@ for bin in /usr/bin/node /usr/bin/ffmpeg /usr/bin/ffprobe /usr/bin/systemd-run; 
 done
 [[ "$(readlink -f /lib)" == /usr/lib ]]
 # The host programs are trusted package binaries. Verify their dependency closure
-# with a clean environment before reusing only the loader index in the chroot.
+# with a clean environment. Materialize the exact loader paths as regular files.
+declare -A native_files=()
 for bin in /usr/bin/node /usr/bin/ffprobe /usr/bin/ffmpeg; do
   deps="$(env -i PATH=/usr/bin:/bin LC_ALL=C /usr/bin/ldd "$bin")"
   if grep -q 'not found' <<< "$deps"; then
@@ -21,12 +22,23 @@ for bin in /usr/bin/node /usr/bin/ffprobe /usr/bin/ffmpeg; do
     exit 1
   fi
   while IFS= read -r lib; do
+    case "$lib" in
+      /lib/*|/lib64/*|/usr/lib/*|/usr/lib64/*) ;;
+      *) echo VIDEO_LOADER_PATH_OUTSIDE_REVIEWED_ROOT >&2; exit 1 ;;
+    esac
+    [[ "$lib" =~ ^/[a-zA-Z0-9_./+-]+$ && "$(realpath -ms -- "$lib")" == "$lib" ]]
     real="$(readlink -f -- "$lib")"
     case "$real" in
       /usr/lib/*|/usr/lib64/*) ;;
       *) echo VIDEO_HOST_DEPENDENCY_OUTSIDE_REVIEWED_ROOT >&2; exit 1 ;;
     esac
-    [[ -f "$real" ]]
+    [[ -f "$real" && "$(stat -c %u "$real")" == 0 ]]
+    lib_mode="$(stat -c %a "$real")"
+    (( (8#$lib_mode & 022) == 0 ))
+    if [[ -v 'native_files[$lib]' && "${native_files[$lib]}" != "$real" ]]; then
+      echo VIDEO_LOADER_PATH_CONFLICT >&2; exit 1
+    fi
+    native_files["$lib"]="$real"
   done < <(awk '{if ($2=="=>" && $3 ~ /^\//) print $3; else if ($1 ~ /^\//) print $1}' <<< "$deps")
 done
 [[ -f /etc/ld.so.cache && ! -L /etc/ld.so.cache ]]
@@ -80,43 +92,41 @@ unit="smm-video-smoke-${lab##*.}"
 sudo install -d -m 0755 "$root" "$root/app" "$root/input" \
   "$root/usr/bin" "$root/usr/lib" "$root/dev" "$root/proc" \
   "$root/sys" "$root/tmp" "$root/etc" "$root/run" "$root/home" "$root/root"
-binds='/usr/bin:/usr/bin /usr/lib:/usr/lib'
-for name in lib lib64; do
-  if [[ -L "/$name" ]]; then
-    target="$(readlink "/$name")"
-    case "$target" in
-      usr/lib|/usr/lib|usr/lib64|/usr/lib64) ;;
-      *) echo UNSUPPORTED_LIBRARY_LAYOUT >&2; exit 1 ;;
-    esac
-    sudo ln -s "$target" "$root/$name"
-  elif [[ -e "/$name" ]]; then
-    echo UNSUPPORTED_LIBRARY_LAYOUT >&2; exit 1
-  fi
+# No broad library/binary binds and no host symlink chains. A dependency
+# such as libblas.so.3 may point through /etc/alternatives on Ubuntu; copying
+# the resolved regular file at the loader-reported path removes that dependency.
+for bin in /usr/bin/node /usr/bin/ffprobe /usr/bin/ffmpeg; do
+  real="$(readlink -f -- "$bin")"
+  [[ -f "$real" && "$(stat -c %u "$real")" == 0 ]]
+  bin_mode="$(stat -c %a "$real")"
+  (( (8#$bin_mode & 022) == 0 ))
+  sudo install -D -o root -g root -m 0555 "$real" "$root$bin"
+  sudo cmp -s "$real" "$root$bin"
 done
-if [[ -d /usr/lib64 ]]; then
-  sudo install -d -m 0755 "$root/usr/lib64"
-  binds="$binds /usr/lib64:/usr/lib64"
-fi
+for lib in "${!native_files[@]}"; do
+  real="${native_files[$lib]}"
+  sudo install -D -o root -g root -m 0555 "$real" "$root$lib"
+  sudo cmp -s "$real" "$root$lib"
+done
+echo "VIDEO_PRIVATE_NATIVE_FILES_READY=${#native_files[@]}"
 for p in "${files[@]}"; do
   sudo install -D -m 0444 "$scratch/$p" "$root/app/$p"
 done
 sudo install -m 0444 "$scratch/package.json" "$root/app/package.json"
-# Ubuntu BLAS/LAPACK alternatives may resolve through the loader cache rather
-# than default multiarch directories. Copy only this root-owned binary index,
-# never /etc/ld.so.conf, /etc/alternatives or the host /etc directory.
+# Keep the loader cache for exact paths, now materialized without symlinks.
+# Never copy /etc/ld.so.conf, /etc/alternatives or the host /etc directory.
 sudo install -o root -g root -m 0444 /etc/ld.so.cache "$root/etc/ld.so.cache"
 sudo cmp -s /etc/ld.so.cache "$root/etc/ld.so.cache"
 echo VIDEO_PRIVATE_LOADER_CACHE_READY
 sudo install -m 0444 "$scratch/source.mp4" "$root/input/source.mp4"
 echo "REVISION=$rev"
 echo VIDEO_SYNTHETIC_FIXTURE_READY
-# Only read-only OS binary/library trees and the fixed synthetic input are visible.
+# Only copied native binaries/libraries and the fixed synthetic input are visible.
 # No production paths, host home, host /etc, credentials, or network are bound.
 # The private loader index is a copied data file, not a host configuration mount.
 sudo systemd-run --quiet --wait --pipe --collect --unit="$unit" \
   -p Type=exec \
   -p "RootDirectory=$root" \
-  -p "BindReadOnlyPaths=$binds" \
   -p WorkingDirectory=/app \
   -p MountAPIVFS=yes \
   -p DynamicUser=yes \
