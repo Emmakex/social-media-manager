@@ -1,0 +1,18 @@
+# Candidate only; do not install or enable until reviewed provisioning exists.
+[Unit]
+Description=Private SMM video decoder socket
+
+[Socket]
+ListenStream=/run/smm-video-decoder.sock
+Accept=yes
+SocketUser=smm-video-broker
+SocketGroup=smm-video-broker
+SocketMode=0600
+RemoveOnStop=yes
+MaxConnections=1
+Backlog=1
+TriggerLimitIntervalSec=60s
+TriggerLimitBurst=8
+
+[Install]
+WantedBy=sockets.target
