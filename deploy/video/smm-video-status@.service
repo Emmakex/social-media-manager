@@ -1,0 +1,43 @@
+# Candidate only; requires root-owned status code and initialized journal.
+[Unit]
+Description=Read-only SMM video status instance
+CollectMode=inactive-or-failed
+
+[Service]
+Type=exec
+User=smm-video-broker
+Group=smm-video-broker
+WorkingDirectory=/opt/smm-video-decoder/status
+ExecStart=/usr/bin/node --experimental-strip-types /opt/smm-video-decoder/status/src/runtime/video-status-service.ts
+StandardInput=socket
+StandardOutput=socket
+StandardError=journal
+NoNewPrivileges=yes
+CapabilityBoundingSet=
+AmbientCapabilities=
+PrivateNetwork=yes
+RestrictAddressFamilies=AF_UNIX
+PrivateDevices=yes
+PrivateTmp=yes
+ProtectSystem=strict
+ProtectHome=yes
+ReadOnlyPaths=/var/lib/smm-video-broker
+InaccessiblePaths=/var/lib/smm-video-broker/input
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectControlGroups=yes
+RestrictSUIDSGID=yes
+RestrictNamespaces=yes
+LockPersonality=yes
+SystemCallArchitectures=native
+MemoryMax=128M
+MemorySwapMax=0
+TasksMax=24
+CPUQuota=50%
+LimitCORE=0
+RuntimeMaxSec=10s
+TimeoutStopSec=3s
+KillMode=control-group
+Restart=no
+UMask=0077
+Environment=LANG=C LC_ALL=C
