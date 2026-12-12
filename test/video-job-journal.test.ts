@@ -69,7 +69,6 @@ test('successful receipt survives restart and validation deadline; no authorizat
     t=q.expiresAt+1;const b=await openVideoJobJournalCandidate(root,()=>t);
     try{
       const s=b.status();assert.equal(s.state,'validated');assert.equal(s.publicationEnabled,false);
-      if(s.state==='idle')throw Error('missing job');
       assert.equal(s.receipt?.sha256,sha);assert.equal(s.expired,true);
       b.releaseAfterDeletion(q.jobId);
     }finally{b.close();}
