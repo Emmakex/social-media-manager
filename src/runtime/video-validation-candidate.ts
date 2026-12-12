@@ -13,6 +13,11 @@ const OUTPUT_MAX=64*1024;
 export const VIDEO_PROBE_MS=15_000;
 export const VIDEO_DECODE_MS=300_000;
 function denied():never{throw Error('video validation rejected or unavailable');}
+export type VideoValidationStage='arguments'|'open'|'initial-stat'|'initial-digest'|'probe-exec'|'probe-profile'|'decode-exec'|'final-digest'|'final-stat'|'close';
+export class VideoValidationFailure extends Error{
+  readonly stage:VideoValidationStage;
+  constructor(stage:VideoValidationStage){super('video validation rejected or unavailable');this.stage=stage;}
+}
 function record(v:unknown):Record<string,unknown>{
   if(!v||typeof v!=='object'||Array.isArray(v)||Object.getPrototypeOf(v)!==Object.prototype)denied();
   return v as Record<string,unknown>;
@@ -95,22 +100,32 @@ async function digest(f:FileHandle,size:number,signal?:AbortSignal){
 // Intended for an operator-controlled read-only staged file in a future isolated
 // service, not for untrusted arbitrary gateway paths. No transformation or output MP4.
 export async function validateStagedVideoCandidate(path:string,expectedBytes:number,expectedSha256:string,signal?:AbortSignal){
+  let stage:VideoValidationStage='arguments';
   try{
     int(expectedBytes,16,VIDEO_STAGE_MAX_BYTES);
     if(!/^[a-f0-9]{64}$/.test(expectedSha256)||signal?.aborted)denied();
+    stage='open';
     const f=await open(path,C.O_RDONLY|C.O_NOFOLLOW|C.O_NONBLOCK);
     try{
+      stage='initial-stat';
       const before=await f.stat();
       if(!before.isFile()||before.nlink!==1||before.size!==expectedBytes)denied();
+      stage='initial-digest';
       if(await digest(f,expectedBytes,signal)!==expectedSha256)denied();
+      stage='probe-exec';
       const output=await runNative(PROBE,probeArgsCandidate(),f.fd,VIDEO_PROBE_MS,signal);
+      stage='probe-profile';
       const meta=validateVideoProbeCandidate(JSON.parse(new TextDecoder('utf-8',{fatal:true}).decode(output)),expectedBytes);
+      stage='decode-exec';
       await runNative(DECODE,decodeArgsCandidate(),f.fd,VIDEO_DECODE_MS,signal);
+      stage='final-digest';
       if(await digest(f,expectedBytes,signal)!==expectedSha256)denied();
+      stage='final-stat';
       const after=await f.stat();
       if(after.dev!==before.dev||after.ino!==before.ino||after.nlink!==1||after.size!==before.size||
          after.mtimeMs!==before.mtimeMs||after.ctimeMs!==before.ctimeMs||signal?.aborted)denied();
+      stage='close';
       return Object.freeze({...meta,sha256:expectedSha256,decoderVerified:true as const,publicationEnabled:false as const});
     }finally{await f.close();}
-  }catch{denied();}
+  }catch{throw new VideoValidationFailure(stage);}
 }
