@@ -6,7 +6,7 @@ umask 077
 export SYSTEMD_PAGER=cat
 [[ "$(id -u)" != 0 ]]
 mode="${1:-sandbox}"
-[[ "$#" -le 1 && ( "$mode" == sandbox || "$mode" == broker ) ]]
+[[ "$#" -le 1 && ( "$mode" == sandbox || "$mode" == broker || "$mode" == activation ) ]]
 repo="$(git rev-parse --show-toplevel)"
 rev="$(git -C "$repo" rev-parse HEAD)"
 [[ "$rev" =~ ^[0-9a-f]{40}$ ]]
@@ -52,9 +52,20 @@ sudo -v
 scratch="$(mktemp -d)"
 lab=""
 unit=""
+activation=""
 cleanup() {
   local rc=$?
   trap - EXIT
+  if [[ -n "$activation" ]]; then
+    sudo systemctl stop "$activation.socket" "$activation@*.service" >/dev/null 2>&1 || true
+    if [[ -n "$(sudo systemctl list-units --plain --no-legend --state=active,activating,deactivating "$activation.socket" "$activation@*.service")" ]]; then
+      echo VIDEO_ACTIVATION_CLEANUP_BLOCKED >&2
+      exit 1
+    fi
+    sudo rm -f -- "/run/systemd/system/$activation.socket" "/run/systemd/system/$activation@.service"
+    sudo systemctl daemon-reload
+    echo VIDEO_ACTIVATION_TEMP_UNITS_REMOVED
+  fi
   if [[ -n "$unit" ]]; then
     sudo systemctl stop "$unit.service" >/dev/null 2>&1 || true
     if sudo systemctl is-active --quiet "$unit.service"; then
@@ -73,6 +84,7 @@ trap cleanup EXIT
 files=(
   src/runtime/video-sandbox-smoke.ts
   src/runtime/video-systemd-worker-smoke.ts
+  src/runtime/video-decoder-stdio.ts
   src/runtime/video-worker-contract.ts
   src/runtime/video-validation-candidate.ts
   src/providers/chatgpt-video-stage.ts
@@ -80,6 +92,7 @@ files=(
 )
 host_files=(
   src/runtime/video-systemd-broker-smoke.ts
+  src/runtime/video-socket-activation-smoke.ts
   src/runtime/video-broker-candidate.ts
   src/runtime/video-job-journal.ts
   src/runtime/video-worker-socket.ts
@@ -167,7 +180,51 @@ sandbox=(/usr/bin/sudo -n /usr/bin/systemd-run --quiet --wait --pipe --collect -
   -p KillMode=control-group \
   -E LANG=C -E LC_ALL=C \
   /usr/bin/node --experimental-strip-types)
-if [[ "$mode" == broker ]]; then
+if [[ "$mode" == activation ]]; then
+  # Temporary synthetic-only units, never installed in /etc or enabled.
+  [[ "$(id -u nobody)" == 65534 && "$(id -g nobody)" == 65534 ]]
+  candidate="smm-vdecoder-lab-${lab##*.}"
+  [[ "$candidate" =~ ^smm-vdecoder-lab-[a-zA-Z0-9]{8}$ ]]
+  sock="/run/$candidate.sock"
+  for p in "$sock" "/run/systemd/system/$candidate.socket" "/run/systemd/system/$candidate@.service"; do
+    sudo test ! -e "$p"
+    sudo test ! -L "$p"
+  done
+  activation="$candidate"
+  # Root-owned client code and synthetic input only; no access to operator home.
+  sudo chmod 0711 "$lab"
+  sudo install -d -m 0755 "$lab/client"
+  for p in src/runtime/video-socket-activation-smoke.ts src/runtime/video-worker-contract.ts src/providers/chatgpt-video-stage.ts src/providers/linkedin-rest-video-contract.ts package.json; do
+    sudo install -D -m 0444 "$scratch/$p" "$lab/client/$p"
+  done
+  sudo install -m 0444 "$scratch/source.mp4" "$lab/source.mp4"
+  git -C "$repo" show "$rev:deploy/video/smm-video-decoder.socket" |
+    sed -e "s|/run/smm-video-decoder.sock|$sock|" \
+        -e 's/^SocketUser=.*/SocketUser=nobody/' \
+        -e 's/^SocketGroup=.*/SocketGroup=nogroup/' > "$scratch/activation.socket"
+  git -C "$repo" show "$rev:deploy/video/smm-video-decoder@.service" |
+    sed -e "s|^RootDirectory=.*|RootDirectory=$root|" \
+        -e "s|^BindReadOnlyPaths=.*|BindReadOnlyPaths=$lab/source.mp4:/input/source.mp4|" > "$scratch/activation.service"
+  sudo install -m 0644 "$scratch/activation.socket" "/run/systemd/system/$activation.socket"
+  sudo install -m 0644 "$scratch/activation.service" "/run/systemd/system/$activation@.service"
+  sudo systemd-analyze verify "/run/systemd/system/$activation.socket" "/run/systemd/system/$activation@.service"
+  sudo systemctl daemon-reload
+  sudo systemctl start "$activation.socket"
+  sudo systemctl is-active --quiet "$activation.socket"
+  [[ "$(sudo stat -c '%u:%a' "$sock")" == 65534:600 ]]
+  # The ordinary operator UID must be denied by filesystem access control.
+  /usr/bin/node --input-type=module - "$sock" <<'JS'
+import {createConnection} from 'node:net';
+const s=createConnection(process.argv[2]);
+const timer=setTimeout(()=>{s.destroy();process.exitCode=1;},3000);
+s.once('connect',()=>{clearTimeout(timer);s.destroy();process.exitCode=1;});
+s.once('error',e=>{clearTimeout(timer);if(e.code!=='EACCES')process.exitCode=1;else console.log('VIDEO_SOCKET_OTHER_UID_DENIED');});
+JS
+  sudo -u nobody -- /usr/bin/node --experimental-strip-types \
+    "$lab/client/src/runtime/video-socket-activation-smoke.ts" "$sock" "$bytes" "$sha"
+  test "$(sudo sha256sum "$lab/source.mp4" | cut -d' ' -f1)" = "$sha"
+  echo VIDEO_SOCKET_ACTIVATION_HOST_DIGEST_OK
+elif [[ "$mode" == broker ]]; then
   /usr/bin/node --experimental-strip-types "$scratch/src/runtime/video-systemd-broker-smoke.ts" \
     "$scratch" "$bytes" "$sha" "${sandbox[@]}" /app/src/runtime/video-systemd-worker-smoke.ts
 else
