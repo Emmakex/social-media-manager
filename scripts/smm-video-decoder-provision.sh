@@ -158,8 +158,13 @@ uid="$(id -u "$account")"
 # nonzero status is not proof of denial (it can be a policy/config error).
 sudo -n /usr/sbin/visudo -c >/dev/null
 policy_rc=0
-policy="$(sudo -n /usr/bin/sudo -n -l -U "$account" 2>&1)" || policy_rc=$?
+# Match the successful operator diagnostic (-ll), explicitly remove inherited
+# SUDO_* variables and force the locale inside the privileged command.
+policy="$(sudo -n /usr/bin/env -i PATH=/usr/sbin:/usr/bin:/sbin:/bin LC_ALL=C \
+  /usr/bin/sudo -n -ll -U "$account" 2>&1)" || policy_rc=$?
 printf 'VIDEO_ACCOUNT_SUDO_POLICY_RC=%s\n' "$policy_rc"
+# Require the exact denial message for this account, plus a non-success status.
+# Neither a successful listing nor a generic failure is authorization to proceed.
 if [[ "$policy_rc" == 1 && "$policy" =~ ^User\ smm-video-broker\ is\ not\ allowed\ to\ run\ sudo\ on\ [a-zA-Z0-9_.-]+\.$ ]]; then
   echo VIDEO_ACCOUNT_NO_SUDO_VERIFIED
 else
