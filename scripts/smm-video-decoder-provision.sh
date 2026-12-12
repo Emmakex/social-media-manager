@@ -5,6 +5,7 @@
 set -Eeuo pipefail
 umask 077
 export SYSTEMD_PAGER=cat
+export LC_ALL=C
 [[ "$(id -u)" != 0 && "$#" == 1 && "$1" == stage ]]
 repo="$(git rev-parse --show-toplevel)"
 rev="$(git -C "$repo" rev-parse HEAD)"
@@ -75,8 +76,14 @@ for p in "$base" "$state" "$units/$socket" "$units/$unit" "/run/$socket" /run/sm
 done
 ! getent passwd "$account" >/dev/null
 ! getent group "$account" >/dev/null
-[[ "$(systemctl show "$socket" -p LoadState --value)" == not-found ]]
-[[ "$(systemctl show "$unit" -p LoadState --value)" == not-found ]]
+[[ "$(systemctl show "$socket" -p LoadState --value || true)" == not-found ]]
+# Templates need not expose LoadState until instantiated. Reject any installed copy.
+if systemctl cat "$unit" >/dev/null 2>&1; then echo VIDEO_EXISTING_TEMPLATE >&2; exit 1; fi
+for dir in /usr/lib/systemd/system /lib/systemd/system /usr/local/lib/systemd/system /etc/systemd/system /run/systemd/system; do
+  for p in "$dir/$unit" "$dir/$unit.d" "$dir/$socket" "$dir/$socket.d"; do
+    sudo test ! -e "$p"; sudo test ! -L "$p"
+  done
+done
 echo VIDEO_PROVISION_FRESH_PREFLIGHT_OK
 for bin in /usr/bin/node /usr/bin/ffmpeg /usr/bin/ffprobe /usr/bin/systemd-run; do
   [[ -x "$bin" && "$(readlink -f "$bin")" == /usr/bin/* ]]
