@@ -1,7 +1,7 @@
 // Copyright (c) 2026 Eduardo Yauri. All rights reserved.
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {VIDEO_MAX_BYTES,prepareVideoInitializeCandidate,parseVideoInitialization,prepareVideoPartCandidate,
+import {VIDEO_MAX_BYTES,VIDEO_LARGE_OFFLINE_MAX_BYTES,prepareVideoInitializeCandidate,parseVideoInitialization,prepareVideoPartCandidate,
   prepareVideoFinalizeCandidate,classifyVideoAvailability} from '../src/providers/linkedin-rest-video-contract.ts';
 const now=1700000000000,owner='urn:li:person:CI_OWNER',video='urn:li:video:CI_VIDEO';
 const base='https://www.linkedin.com/dms-uploads/CI_VIDEO/uploadedVideo';
@@ -53,4 +53,34 @@ test('availability is exact-owner exact-video explicit status only; no publicati
   assert.equal(classifyVideoAvailability({...o,body:{...o.body,owner:'urn:li:person:OTHER'}}),'unknown');
   assert.equal(classifyVideoAvailability({...o,body:{...o.body,status:'PROCESSING'}}),'pending');
   assert.equal(classifyVideoAvailability({...o,body:{...o.body,status:'PROCESSING_FAILED'}}),'failed');
+});
+
+test('large offline profile covers a full synthetic 150 MB video without changing defaults',()=>{
+  const length=150_000_000,partSize=4*1024*1024;
+  const instructions=Array.from({length:Math.ceil(length/partSize)},(_,i)=>({
+    firstByte:i*partSize,lastByte:Math.min(length,(i+1)*partSize)-1,uploadUrl:base+'?part='+i
+  }));
+  const large={value:{video,uploadUrlsExpireAt:now+60000,uploadToken:'',uploadInstructions:instructions}};
+  assert.throws(()=>prepareVideoInitializeCandidate(owner,length));
+  assert.throws(()=>parseVideoInitialization(large,length,now));
+  const req=prepareVideoInitializeCandidate(owner,length,'large-offline');
+  assert.equal(JSON.parse(req.body).initializeUploadRequest.fileSizeBytes,length);
+  assert.equal(req.publicationEnabled,false);
+  const parsed=parseVideoInitialization(large,length,now,'large-offline');
+  assert.equal(parsed.parts.length,36);
+  assert.equal(parsed.parts.at(-1)?.lastByte,length-1);
+  const receipts=instructions.map((_,index)=>({index,status:200,redirected:false,etag:'part-'+index}));
+  const fin=prepareVideoFinalizeCandidate(large,length,receipts,now,'large-offline');
+  assert.equal(JSON.parse(fin.body).finalizeUploadRequest.uploadedPartIds.length,36);
+  assert.equal(fin.publicationEnabled,false);
+  assert.throws(()=>prepareVideoFinalizeCandidate(large,length,receipts,now));
+  assert.throws(()=>prepareVideoInitializeCandidate(owner,VIDEO_LARGE_OFFLINE_MAX_BYTES+1,'large-offline'));
+  assert.throws(()=>parseVideoInitialization(large,length,now+60000,'large-offline'));
+  const bad=structuredClone(large);bad.value.uploadInstructions[1].firstByte++;
+  assert.throws(()=>parseVideoInitialization(bad,length,now,'large-offline'));
+});
+test('explicit large profile does not change exact part-copy semantics',()=>{
+  const r=prepareVideoPartCandidate(init(),bytes,1,now,'large-offline');
+  assert.deepEqual(r.body,Buffer.from([4,5,6]));
+  assert.equal(r.publicationEnabled,false);
 });
