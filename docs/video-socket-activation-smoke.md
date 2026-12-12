@@ -6,4 +6,26 @@ It materializes the same validated native dependency closure in a disposable chr
 
 The accepted stream uses request EOF followed by a canonical receipt. The decoder reads fd 0 via a read-only stream rather than a duplex stdin wrapper to avoid closing the shared socket write side. Tests verify the exact size/hash, native decode and host digest. The cleanup stops the temporary socket and instances, verifies no active/transitioning unit remains, removes only the unique unit files and reloads systemd. If cleanup is blocked, retain the lab for operator inspection. No production service restart, permanent user, new sudo grant, actual attachment or LinkedIn operation is introduced.
 
-Expected markers: VIDEO_SOCKET_OTHER_UID_DENIED, VIDEO_SOCKET_ACTIVATION_DECODE_OK, VIDEO_SOCKET_ACTIVATION_DIGEST_OK, VIDEO_SOCKET_ACTIVATION_HOST_DIGEST_OK, VIDEO_SANDBOX_HOST_DIGEST_OK, NO_GATEWAY_CHANGE, NO_REAL_VIDEO_TRANSFER, NO_PUBLICATION, VIDEO_ACTIVATION_TEMP_UNITS_REMOVED. The accepted-socket execution has not yet been verified on OVH. The test does not certify the permanent broker account, asset immutability against a trusted broker, quotas or gateway authorization.
+Expected markers: VIDEO_SOCKET_OTHER_UID_DENIED, VIDEO_SOCKET_ACTIVATION_DECODE_OK, VIDEO_SOCKET_ACTIVATION_DIGEST_OK, VIDEO_SOCKET_ACTIVATION_HOST_DIGEST_OK, VIDEO_SANDBOX_HOST_DIGEST_OK, NO_GATEWAY_CHANGE, NO_REAL_VIDEO_TRANSFER, NO_PUBLICATION, VIDEO_ACTIVATION_TEMP_UNITS_REMOVED. The accepted-socket execution passed the synthetic OVH rehearsal at the revision recorded below. The test does not certify the permanent broker account, asset immutability against a trusted broker, quotas or gateway authorization.
+
+## OVH result — 2026-12-12
+
+Operator-reported terminal evidence at revision `191aa42f48bf71d4c9febb5b1101deb8edd400a2`:
+
+```text
+VIDEO_HOST_DEPENDENCY_PREFLIGHT_OK
+VIDEO_PRIVATE_NATIVE_FILES_READY=216
+VIDEO_PRIVATE_LOADER_CACHE_READY
+VIDEO_SYNTHETIC_FIXTURE_READY
+VIDEO_SOCKET_OTHER_UID_DENIED
+VIDEO_SOCKET_ACTIVATION_DECODE_OK
+VIDEO_SOCKET_ACTIVATION_DIGEST_OK
+VIDEO_SOCKET_ACTIVATION_HOST_DIGEST_OK
+VIDEO_SANDBOX_HOST_DIGEST_OK
+NO_GATEWAY_CHANGE
+NO_REAL_VIDEO_TRANSFER
+NO_PUBLICATION
+VIDEO_ACTIVATION_TEMP_UNITS_REMOVED
+```
+
+Systemd warned: "Special user nobody configured, this is not safe!" The warning is valid: nobody is shared and not a production security boundary. Its use was confined to the synthetic rehearsal. Production provisioning must use the dedicated non-login smm-video-broker account, without sudo or unrelated group memberships. The positive test verifies socket access denial for the operator UID, accepted-stream execution and fixture digest preservation, not comprehensive UID isolation, persistent provisioning or real-media processing. CI run 49016076735 was still in progress at the initial verification. No merge or permanent activation.
