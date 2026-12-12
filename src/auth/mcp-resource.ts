@@ -29,6 +29,7 @@ type Dependencies = {
   linkedInDraftOnly?:boolean;
   linkedInPublication?:boolean;
   integratedMedia?:boolean;
+  videoReferenceProbe?:boolean;
 };
 type Failure = {ok:false;status:401|403;challenge:string};
 type Success = {ok:true;context:Context;scopes:readonly string[];compatibilityOnly?:true};
@@ -49,6 +50,7 @@ export class McpResourcePolicy {
     const u=httpsUrl(cfg.resource);
     httpsUrl(cfg.issuer);
     if(u.pathname!=='/mcp')throw Error('expected /mcp resource');
+    if(deps.videoReferenceProbe===true&&deps.integratedMedia!==true)throw Error('video reference probe requires integrated multimedia');
     if(deps.integratedMedia&&(!deps.linkedInPublication||deps.retainedMediaCompatibility||deps.mediaOnly||deps.fileProbe||deps.byteProbe))throw Error('invalid integrated multimedia policy');
     if(deps.retainedMediaCompatibility&&(deps.mediaOnly||deps.fileProbe||deps.byteProbe))throw Error('invalid compatibility mode');
     if(deps.mediaOnly&&(!deps.connectionOnly||!deps.draftOnly||deps.fileProbe||deps.byteProbe||deps.linkedInDraftOnly||deps.linkedInPublication))throw Error('invalid media mode');
@@ -60,6 +62,7 @@ export class McpResourcePolicy {
     this.#deps=deps;
     this.#metadataUrl=u.origin+'/.well-known/oauth-protected-resource/mcp';
   }
+  get videoReferenceProbe(){return this.#deps.videoReferenceProbe===true;}
   get integratedMedia(){return this.#deps.integratedMedia===true;}
   get mediaOnly(){return this.#deps.mediaOnly===true;}
   get byteProbe(){return this.#deps.byteProbe===true;}
@@ -82,14 +85,15 @@ export class McpResourcePolicy {
   async authorize(header:string|undefined,tool?:string):Promise<Success|Failure>{
     // Initialization/discovery calls have no tool scope but still require a valid identity.
     if(this.linkedInDraftOnly&&tool!==undefined&&!['social_create_draft','social_preview_post'].includes(tool)&&!(this.#deps.retainedMediaCompatibility&&tool==='social_get_status'))return this.#deny(403);
+    const videoProbeTool=this.videoReferenceProbe&&tool==='social_check_video_reference';
     const imageTool=this.integratedMedia&&tool!==undefined&&Object.hasOwn(multimediaToolScopes,tool);
-    if(this.linkedInPublication&&!imageTool&&tool!==undefined&&!['social_create_draft','social_preview_post','social_apply_publish','social_get_receipt'].includes(tool)&&!(this.#deps.retainedMediaCompatibility&&tool==='social_get_status'))return this.#deny(403);
+    if(this.linkedInPublication&&!imageTool&&!videoProbeTool&&tool!==undefined&&!['social_create_draft','social_preview_post','social_apply_publish','social_get_receipt'].includes(tool)&&!(this.#deps.retainedMediaCompatibility&&tool==='social_get_status'))return this.#deny(403);
     if(tool==='social_apply_publish'&&this.#deps.draftOnly)return this.#deny(403);
     if(this.#deps.connectionOnly){
       if(this.mediaOnly){if(!allowedMediaTool(tool))return this.#deny(403);}
       else if(tool!==undefined&&tool!=='social_get_status'&&!(this.fileProbe&&tool==='social_check_image_reference')&&!(this.byteProbe&&tool==='social_check_image_bytes'))return this.#deny(403);
-    }else if(!imageTool&&tool!==undefined&&!Object.hasOwn(toolScopes,tool)&&!(this.#deps.retainedMediaCompatibility&&tool==='social_get_status'))return this.#deny(403);
-    const required:Scope|undefined=imageTool?multimediaToolScopes[tool as keyof typeof multimediaToolScopes]:this.mediaOnly&&tool===MEDIA_TOOL?MEDIA_SCOPE:this.#deps.connectionOnly?'social:read':tool===undefined?undefined:toolScopes[tool as keyof typeof toolScopes];
+    }else if(!imageTool&&!videoProbeTool&&tool!==undefined&&!Object.hasOwn(toolScopes,tool)&&!(this.#deps.retainedMediaCompatibility&&tool==='social_get_status'))return this.#deny(403);
+    const required:Scope|undefined=videoProbeTool?'social:read':imageTool?multimediaToolScopes[tool as keyof typeof multimediaToolScopes]:this.mediaOnly&&tool===MEDIA_TOOL?MEDIA_SCOPE:this.#deps.connectionOnly?'social:read':tool===undefined?undefined:toolScopes[tool as keyof typeof toolScopes];
     if(typeof header!=='string'||header.length>8192||!/^Bearer [A-Za-z0-9._~+\/-]+=*$/i.test(header))return this.#deny(401);
     let claims:unknown;
     try{claims=await this.#deps.introspect(header.slice(7));}catch{return this.#deny(401);}
