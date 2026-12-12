@@ -85,17 +85,48 @@ stage=candidate-ancestry
 git -C "$repo" merge-base --is-ancestor "$old" "$new"
 stage=dependency-continuity
 git -C "$repo" diff --quiet "$old" "$new" -- package.json package-lock.json
-# Existing source modules may change only at the reviewed policy/registration points.
+# Exact reviewed source manifest for the two pinned revisions, no wildcard additions.
 stage=source-diff
-while IFS=$'\t' read -r kind path; do
-  [[ -z "$kind" ]] && continue
-  if [[ "$kind" == A ]]; then continue; fi
-  [[ "$kind" == M ]] || exit 1
-  case "$path" in
-    src/auth/mcp-resource.ts|src/mcp/oauth-http-lab.ts|src/runtime/public-connection.ts) ;;
-    *) echo VIDEO_STATUS_UNREVIEWED_EXISTING_SOURCE_CHANGE >&2; exit 1;;
-  esac
-done < <(git -C "$repo" diff --name-status "$old" "$new" -- src)
+expected_source_diff="$(cat <<'SOURCE_DIFF'
+A	src/mcp/video-status-tool.ts
+A	src/providers/chatgpt-video-download.ts
+A	src/providers/chatgpt-video-stage.ts
+A	src/runtime/routine-video-policy.ts
+A	src/runtime/video-broker-candidate.ts
+A	src/runtime/video-decoder-provision-smoke.ts
+A	src/runtime/video-decoder-stdio.ts
+A	src/runtime/video-fixed-input-controller.ts
+A	src/runtime/video-installed-controller-smoke.ts
+A	src/runtime/video-job-journal.ts
+A	src/runtime/video-sandbox-smoke.ts
+A	src/runtime/video-socket-activation-smoke.ts
+A	src/runtime/video-status-contract.ts
+A	src/runtime/video-status-provision.ts
+A	src/runtime/video-status-service.ts
+A	src/runtime/video-status-systemd-smoke.ts
+A	src/runtime/video-status-transport.ts
+A	src/runtime/video-systemd-broker-smoke.ts
+A	src/runtime/video-systemd-worker-smoke.ts
+A	src/runtime/video-validation-candidate.ts
+A	src/runtime/video-worker-contract.ts
+A	src/runtime/video-worker-socket.ts
+M	src/auth/mcp-resource.ts
+M	src/mcp/oauth-http-lab.ts
+M	src/providers/linkedin-rest-video-contract.ts
+M	src/runtime/public-connection.ts
+SOURCE_DIFF
+)"
+actual_source_diff="$(git -C "$repo" diff --no-renames --name-status "$old" "$new" -- src | LC_ALL=C sort)"
+if [[ "$actual_source_diff" != "$expected_source_diff" ]]; then
+  echo VIDEO_STATUS_UNREVIEWED_EXISTING_SOURCE_CHANGE >&2
+  diff -u <(printf '%s\n' "$expected_source_diff") <(printf '%s\n' "$actual_source_diff") >&2 || true
+  exit 1
+fi
+# The fourth modified file is a reviewed pure offline size-profile contract.
+stage=offline-contract-blob
+[[ "$(git -C "$repo" rev-parse "$old:src/providers/linkedin-rest-video-contract.ts")" == 2d2b64ad754165ccc7cdc391334b412da0103378 ]]
+[[ "$(git -C "$repo" rev-parse "$new:src/providers/linkedin-rest-video-contract.ts")" == a87a97a26576b6c8e66d3cc5cdf1add069183962 ]]
+echo VIDEO_STATUS_EXACT_SOURCE_MANIFEST_VERIFIED
 echo VIDEO_STATUS_GATEWAY_BASELINE_VERIFIED
 if [[ "$#" == 1 ]]; then echo VIDEO_STATUS_PREFLIGHT_ONLY_NO_DEPLOYMENT; exit 0; fi
 stage=stage-release
