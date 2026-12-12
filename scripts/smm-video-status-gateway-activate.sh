@@ -52,9 +52,22 @@ mapfile -d '' -t argv < "/proc/$pid/cmdline"
 stage=gateway-argv-count
 [[ "${#argv[@]}" == 6 ]]
 stage=gateway-node
-[[ "${argv[0]}" == /usr/bin/node && "${argv[1]}" == --experimental-strip-types ]]
+node="$HOME/smm-node-dec09.D9Z61uVl/node-v24.24.0-private/node"
+[[ "${argv[0]}" == "$node" && "${argv[1]}" == --experimental-strip-types ]]
+[[ -f "$node" && -x "$node" && ! -L "$node" && "$(realpath -e -- "$node")" == "$node" ]]
+[[ "/proc/$pid/exe" -ef "$node" ]]
+node_uid="$(stat -c %u "$node")"
+[[ "$node_uid" == 0 || "$node_uid" == "$(id -u)" ]]
+node_mode="$(stat -c %a "$node")"
+[[ "$node_mode" =~ ^[0-7]{3,4}$ ]]
+(( (8#$node_mode & 0022) == 0 ))
+[[ "$("$node" --version)" == v24.24.0 ]]
+node_digest="$(sha256sum "$node" | cut -d' ' -f1)"
+echo VIDEO_STATUS_PRIVATE_NODE_VERIFIED
 stage=gateway-entrypoint
-[[ "$(realpath -e -- "$base/${argv[2]#./}")" == "$base/src/runtime/public-connection.ts" || "${argv[2]}" == "$base/src/runtime/public-connection.ts" ]]
+entry="${argv[2]}"
+if [[ "$entry" != /* ]]; then entry="$base/$entry"; fi
+[[ "$(realpath -e -- "$entry")" == "$base/src/runtime/public-connection.ts" ]]
 stage=gateway-config
 [[ "${argv[3]}" == "$HOME/.smm-public-connection" && -d "${argv[3]}" ]]
 stage=gateway-ca
@@ -63,7 +76,7 @@ stage=gateway-mode
 [[ "${argv[5]}" == --multimedia-video-reference ]]
 # Refuse unsafe systemd quoting/substitution characters rather than interpolate them.
 stage=safe-paths
-for p in "$HOME" "$base" "$drop" "${argv[3]}" "${argv[4]}"; do
+for p in "$HOME" "$base" "$drop" "$node" "${argv[3]}" "${argv[4]}"; do
   [[ "$p" =~ ^/[A-Za-z0-9_./-]+$ ]]
 done
 stage=candidate-exists
@@ -93,11 +106,13 @@ git -C "$release" checkout --quiet --detach "$new"
 [[ "$(git -C "$release" rev-parse HEAD)" == "$new" ]]
 (
   cd "$release"
+  export PATH="$(dirname "$node"):$PATH"
+  [[ "$(command -v node)" == "$node" ]]
   npm ci --ignore-scripts --no-audit --no-fund
   npm run typecheck
-  /usr/bin/node --experimental-strip-types --test test/video-reference-gateway.test.ts test/video-status-gateway.test.ts test/video-status-transport.test.ts
+  "$node" --experimental-strip-types --test test/video-reference-gateway.test.ts test/video-status-gateway.test.ts test/video-status-transport.test.ts
 )
-/usr/bin/node --experimental-strip-types --input-type=module - "$release" <<'JS'
+"$node" --experimental-strip-types --input-type=module - "$release" <<'JS'
 import {pathToFileURL} from 'node:url';
 const {requestInstalledVideoStatusCandidate}=await import(pathToFileURL(process.argv[2]+'/src/runtime/video-status-transport.ts').href);
 const r=await requestInstalledVideoStatusCandidate();
@@ -117,13 +132,14 @@ anonymous(){
 metadata > "$state/metadata-before.json"
 [[ "$(anonymous)" == 401 ]]
 [[ "$(systemctl --user show "$svc" -p MainPID --value)" == "$pid" ]]
+[[ "/proc/$pid/exe" -ef "$node" && "$(sha256sum "$node" | cut -d' ' -f1)" == "$node_digest" ]]
 mkdir -p "$(dirname "$drop")"
 [[ ! -e "$drop" && ! -L "$drop" ]]
 cat > "$state/expected.conf" <<EOF
 [Service]
 WorkingDirectory=$release
 ExecStart=
-ExecStart=/usr/bin/node --experimental-strip-types $release/src/runtime/public-connection.ts ${argv[3]} ${argv[4]} --multimedia-video-status
+ExecStart=$node --experimental-strip-types $release/src/runtime/public-connection.ts ${argv[3]} ${argv[4]} --multimedia-video-status
 EOF
 cat > "$state/rollback.sh" <<'ROLLBACK'
 #!/usr/bin/env bash
@@ -181,7 +197,11 @@ cmp -s "$state/metadata-before.json" "$state/metadata-after.json"
 newpid="$(systemctl --user show "$svc" -p MainPID --value)"
 [[ "$newpid" =~ ^[1-9][0-9]*$ && "$newpid" != "$pid" ]]
 mapfile -d '' -t after < "/proc/$newpid/cmdline"
-[[ "${after[0]}" == /usr/bin/node && "${after[2]}" == "$release/src/runtime/public-connection.ts" && "${after[5]}" == --multimedia-video-status ]]
+[[ "${#after[@]}" == 6 && "${after[0]}" == "$node" && "${after[1]}" == --experimental-strip-types &&
+   "${after[2]}" == "$release/src/runtime/public-connection.ts" && "${after[3]}" == "${argv[3]}" &&
+   "${after[4]}" == "${argv[4]}" && "${after[5]}" == --multimedia-video-status ]]
+[[ "/proc/$newpid/exe" -ef "$node" && "$(sha256sum "$node" | cut -d' ' -f1)" == "$node_digest" ]]
+echo VIDEO_STATUS_PRIVATE_NODE_UNCHANGED
 [[ "$(systemctl is-active smm-video-status.socket)" == active ]]
 [[ "$(systemctl is-active smm-video-decoder.socket || true)" == inactive ]]
 systemctl --user is-active --quiet "$unit.timer"
