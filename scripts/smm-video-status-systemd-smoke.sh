@@ -113,7 +113,7 @@ started=1
 sudo systemctl start "$unit.socket"
 [[ "$(sudo stat -c '%u:%a' "$socket")" == "$(id -u):600" ]]
 # The broker UID must not be able to open the gateway-owned listener.
-sudo -u "$account" --/usr/bin/node --input-type=module - <<'JS'
+sudo -u "$account" -- /usr/bin/node --input-type=module - <<'JS'
 import {createConnection} from 'node:net';
 const s=createConnection('/run/smm-video-status.sock');
 const t=setTimeout(()=>{s.destroy();process.exitCode=1;},3000);
