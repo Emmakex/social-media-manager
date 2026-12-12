@@ -5,6 +5,8 @@ set -Eeuo pipefail
 umask 077
 export SYSTEMD_PAGER=cat
 [[ "$(id -u)" != 0 ]]
+mode="${1:-sandbox}"
+[[ "$#" -le 1 && ( "$mode" == sandbox || "$mode" == broker ) ]]
 repo="$(git rev-parse --show-toplevel)"
 rev="$(git -C "$repo" rev-parse HEAD)"
 [[ "$rev" =~ ^[0-9a-f]{40}$ ]]
@@ -70,11 +72,19 @@ cleanup() {
 trap cleanup EXIT
 files=(
   src/runtime/video-sandbox-smoke.ts
+  src/runtime/video-systemd-worker-smoke.ts
+  src/runtime/video-worker-contract.ts
   src/runtime/video-validation-candidate.ts
   src/providers/chatgpt-video-stage.ts
   src/providers/linkedin-rest-video-contract.ts
 )
-for p in "${files[@]}"; do
+host_files=(
+  src/runtime/video-systemd-broker-smoke.ts
+  src/runtime/video-broker-candidate.ts
+  src/runtime/video-job-journal.ts
+  src/runtime/video-worker-socket.ts
+)
+for p in "${files[@]}" "${host_files[@]}"; do
   mkdir -p "$scratch/$(dirname "$p")"
   git -C "$repo" show "$rev:$p" > "$scratch/$p"
 done
@@ -124,7 +134,7 @@ echo VIDEO_SYNTHETIC_FIXTURE_READY
 # Only copied native binaries/libraries and the fixed synthetic input are visible.
 # No production paths, host home, host /etc, credentials, or network are bound.
 # The private loader index is a copied data file, not a host configuration mount.
-sudo systemd-run --quiet --wait --pipe --collect --unit="$unit" \
+sandbox=(/usr/bin/sudo -n /usr/bin/systemd-run --quiet --wait --pipe --collect --unit="$unit" \
   -p Type=exec \
   -p "RootDirectory=$root" \
   -p WorkingDirectory=/app \
@@ -156,8 +166,13 @@ sudo systemd-run --quiet --wait --pipe --collect --unit="$unit" \
   -p TimeoutStopSec=5s \
   -p KillMode=control-group \
   -E LANG=C -E LC_ALL=C \
-  /usr/bin/node --experimental-strip-types \
-  /app/src/runtime/video-sandbox-smoke.ts "$bytes" "$sha"
+  /usr/bin/node --experimental-strip-types)
+if [[ "$mode" == broker ]]; then
+  /usr/bin/node --experimental-strip-types "$scratch/src/runtime/video-systemd-broker-smoke.ts" \
+    "$scratch" "$bytes" "$sha" "${sandbox[@]}" /app/src/runtime/video-systemd-worker-smoke.ts
+else
+  "${sandbox[@]}" /app/src/runtime/video-sandbox-smoke.ts "$bytes" "$sha"
+fi
 test "$(sudo sha256sum "$root/input/source.mp4" | cut -d' ' -f1)" = "$sha"
 echo VIDEO_SANDBOX_HOST_DIGEST_OK
 echo NO_GATEWAY_CHANGE
