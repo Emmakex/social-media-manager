@@ -49,7 +49,8 @@ test('restart preserves claimed job and expiry never permits automatic retry',as
       assert.equal(b.status().state,'claimed');
       assert.throws(()=>b.recoverAfterWorkerStopped(q.jobId));
       t=q.expiresAt;
-      assert.equal(b.status().expired,true);
+      const expired=b.status();if(expired.state==='idle')throw Error('missing job');
+      assert.equal(expired.expired,true);
       assert.throws(()=>b.claim(q.jobId));assert.throws(()=>b.submit(sha,size));
       assert.throws(()=>b.complete(q.jobId,c.claimToken,receipt(q)));
       b.recoverAfterWorkerStopped(q.jobId);
