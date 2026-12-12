@@ -74,8 +74,10 @@ for p in "$base" "$state" "$units/$socket" "$units/$unit" "/run/$socket" /run/sm
   sudo test ! -e "$p"
   sudo test ! -L "$p"
 done
-! getent passwd "$account" >/dev/null
-! getent group "$account" >/dev/null
+if getent passwd "$account" >/dev/null || getent group "$account" >/dev/null; then
+  echo VIDEO_EXISTING_ACCOUNT_OR_GROUP >&2
+  exit 1
+fi
 [[ "$(systemctl show "$socket" -p LoadState --value || true)" == not-found ]]
 # Templates need not expose LoadState until instantiated. Reject any installed copy.
 if systemctl cat "$unit" >/dev/null 2>&1; then echo VIDEO_EXISTING_TEMPLATE >&2; exit 1; fi
@@ -152,7 +154,24 @@ uid="$(id -u "$account")"
 [[ "$uid" != 0 && "$uid" != 65534 && "$uid" != "$(id -u)" ]]
 [[ "$(getent passwd "$account" | cut -d: -f6-7)" == /nonexistent:/usr/sbin/nologin ]]
 [[ "$(sudo passwd -S "$account" | awk '{print $2}')" == L ]]
-if sudo -n -l -U "$account" >/dev/null 2>&1; then echo VIDEO_ACCOUNT_SUDO_DENIED_PREFLIGHT >&2; exit 1; fi
+# Query the actual policy as root, not as the invoking operator. A generic
+# nonzero status is not proof of denial (it can be a policy/config error).
+sudo -n /usr/sbin/visudo -c >/dev/null
+policy_rc=0
+policy="$(sudo -n /usr/bin/sudo -n -l -U "$account" 2>&1)" || policy_rc=$?
+printf 'VIDEO_ACCOUNT_SUDO_POLICY_RC=%s\n' "$policy_rc"
+if [[ "$policy_rc" == 1 && "$policy" =~ ^User\ smm-video-broker\ is\ not\ allowed\ to\ run\ sudo\ on\ [a-zA-Z0-9_.-]+\.$ ]]; then
+  echo VIDEO_ACCOUNT_NO_SUDO_VERIFIED
+else
+  # The exact listing is intentionally not logged: policy arguments may be
+  # sensitive. Report the classification only and keep the hard gate.
+  if [[ "$policy_rc" == 0 ]]; then
+    echo VIDEO_ACCOUNT_SUDO_POLICY_LISTED >&2
+  else
+    echo VIDEO_ACCOUNT_SUDO_POLICY_UNVERIFIED >&2
+  fi
+  exit 1
+fi
 echo VIDEO_DEDICATED_ACCOUNT_READY
 sudo mkdir -m 0755 "$base"
 made_base=1
