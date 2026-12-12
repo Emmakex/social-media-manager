@@ -71,10 +71,14 @@ export async function openVideoJobJournalCandidate(root:string,now=Date.now){
         return q;
       });
     },
-    claim(jobId:string){
+    claim(jobId:string,expected?:VideoWorkerRequest){
       return tx(()=>{
         const r=exact(jobId),q=live(r,clock());
         if(r.state!=='queued')deny();
+        if(expected!==undefined){
+          const supplied=parseVideoWorkerRequest(expected,clock());
+          if(JSON.stringify(supplied)!==JSON.stringify(q))deny();
+        }
         const token=randomBytes(32).toString('hex');
         db.prepare("UPDATE video_job SET state='claimed',claim_token=? WHERE slot=1").run(token);
         return Object.freeze({request:q,claimToken:token});
