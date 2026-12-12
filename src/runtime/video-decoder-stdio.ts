@@ -2,7 +2,7 @@
 // Fixed-input decoder over a systemd-accepted private socket. No listener,
 // caller-selected path, credentials, subprocess command or publication authority.
 import { type Readable } from 'node:stream';
-import { existsSync } from 'node:fs';
+import { existsSync,createReadStream } from 'node:fs';
 import { createServer } from 'node:net';
 import { decodeVideoWorkerMessage,parseVideoWorkerRequest,parseVideoWorkerReceipt,encodeVideoWorkerMessage,
   VIDEO_WORKER_MESSAGE_MAX } from './video-worker-contract.ts';
@@ -43,7 +43,9 @@ async function run(){
   if(process.argv.length!==2||process.getuid?.()===undefined||process.getuid?.()===0||
      existsSync('/home/ubuntu')||existsSync('/etc/passwd'))throw Error('decoder preflight failed');
   await denyNetwork();
-  const q=await readVideoDecoderRequest(process.stdin);
+  // Read fd 0 as a read-only stream. Do not let a duplex stdin Socket
+  // implicitly shut down the shared accepted socket's write side at EOF.
+  const q=await readVideoDecoderRequest(createReadStream('',{fd:0,autoClose:false}));
   const controller=new AbortController();
   const timer=setTimeout(()=>controller.abort(),Math.max(1,q.expiresAt-Date.now()));
   try{
