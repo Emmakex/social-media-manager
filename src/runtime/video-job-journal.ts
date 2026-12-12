@@ -14,11 +14,11 @@ function deny():never{throw Error('video journal rejected or unavailable');}
 function hex(v:string){if(typeof v!=='string'||!/^[a-f0-9]{64}$/.test(v))deny();return v;}
 type State='queued'|'claimed'|'validated'|'failed';
 type Row={job_id:string;request_json:string;created_at:number;state:State;claim_token:string|null;receipt_json:string|null;finished_at:number|null};
-async function privateDatabase(root:string){
+async function privateDatabase(root:string,readOnly:boolean){
   const d=await lstat(root);
   if(resolve(root)!==root||await realpath(root)!==root||!d.isDirectory()||d.uid!==process.getuid?.()||(d.mode&0o7777)!==0o700)deny();
   const path=join(root,NAME);
-  const f=await open(path,C.O_RDWR|C.O_CREAT|C.O_NOFOLLOW|C.O_NONBLOCK,0o600);
+  const f=await open(path,(readOnly?C.O_RDONLY:C.O_RDWR|C.O_CREAT)|C.O_NOFOLLOW|C.O_NONBLOCK,0o600);
   try{
     const s=await f.stat();
     if(!s.isFile()||s.nlink!==1||s.uid!==process.getuid?.()||(s.mode&0o7777)!==0o600)deny();
@@ -27,20 +27,23 @@ async function privateDatabase(root:string){
   // This is not a defense against a malicious process running as the same UID.
   return path;
 }
-export async function openVideoJobJournalCandidate(root:string,now=Date.now){
-  const db=new DatabaseSync(await privateDatabase(root));
+export async function openVideoJobJournalCandidate(root:string,now=Date.now,readOnly=false){
+  const db=new DatabaseSync(await privateDatabase(root,readOnly),{readOnly});
   try{
+    if(readOnly){db.exec("PRAGMA busy_timeout=1000; PRAGMA trusted_schema=OFF; PRAGMA query_only=ON;");}
+    else{
     db.exec("PRAGMA busy_timeout=2000; PRAGMA journal_mode=DELETE; PRAGMA synchronous=FULL; PRAGMA trusted_schema=OFF;");
     db.exec("CREATE TABLE IF NOT EXISTS video_job (slot INTEGER PRIMARY KEY CHECK(slot=1),job_id TEXT NOT NULL,request_json TEXT NOT NULL,created_at INTEGER NOT NULL,state TEXT NOT NULL CHECK(state IN ('queued','claimed','validated','failed')),claim_token TEXT,receipt_json TEXT,finished_at INTEGER) STRICT;");
+    }
   }catch{db.close();deny();}
   let closed=false;
   function clock(){
     if(closed)deny();
     const t=now();if(!Number.isSafeInteger(t)||t<1||t>Number.MAX_SAFE_INTEGER-VIDEO_WORKER_JOB_MS)deny();return t;
   }
-  function tx<T>(fn:()=>T):T{
-    if(closed)deny();
-    db.exec('BEGIN IMMEDIATE');
+  function tx<T>(fn:()=>T,query=false):T{
+    if(closed||(readOnly&&!query))deny();
+    db.exec(query?'BEGIN':'BEGIN IMMEDIATE');
     try{const out=fn();db.exec('COMMIT');return out;}
     catch{try{db.exec('ROLLBACK');}catch{}deny();}
   }
@@ -121,7 +124,7 @@ export async function openVideoJobJournalCandidate(root:string,now=Date.now){
         if(r.state==='validated'&&!receipt)deny();
         return Object.freeze({state:r.state,jobId:q.jobId,sha256:q.sha256,byteLength:q.byteLength,
           expiresAt:q.expiresAt,expired:t>=q.expiresAt,receipt,publicationEnabled:false as const});
-      });
+      },true);
     },
     // Explicit trusted cleanup acknowledgement, not physical deletion evidence.
     // Keep the reservation until the controller verifies the asset is removed.
