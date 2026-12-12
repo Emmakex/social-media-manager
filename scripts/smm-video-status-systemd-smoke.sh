@@ -113,7 +113,7 @@ started=1
 sudo systemctl start "$unit.socket"
 [[ "$(sudo stat -c '%u:%a' "$socket")" == "$(id -u):600" ]]
 # The broker UID must not be able to open the gateway-owned listener.
-sudo -u "$account" -- /usr/bin/node --input-type=module - <<'JS'
+sudo -u "$account" --/usr/bin/node --input-type=module - <<'JS'
 import {createConnection} from 'node:net';
 const s=createConnection('/run/smm-video-status.sock');
 const t=setTimeout(()=>{s.destroy();process.exitCode=1;},3000);
@@ -127,11 +127,14 @@ echo VIDEO_STATUS_OS_WRITE_AND_INPUT_DENIED
  /usr/bin/node --input-type=module - <<'JS'
 import {createConnection} from 'node:net';
 const s=createConnection({path:'/run/smm-video-status.sock',allowHalfOpen:true});
-let bytes=0;
-const t=setTimeout(()=>{s.destroy();process.exitCode=1;},5000);
+let bytes=0,connected=false,done=false;
+const t=setTimeout(()=>{done=true;s.destroy();process.exitCode=1;},5000);
+function finish(ok){if(done)return;done=true;clearTimeout(t);s.destroy();if(!ok||!connected||bytes!==0)process.exitCode=1;else console.log('VIDEO_STATUS_MUTATION_DENIED');}
+s.on('connect',()=>{connected=true;});
 s.on('data',b=>{bytes+=b.length;});
-s.on('error',()=>{clearTimeout(t);process.exitCode=1;});
-s.on('end',()=>{clearTimeout(t);s.destroy();if(bytes!==0)process.exitCode=1;else console.log('VIDEO_STATUS_MUTATION_DENIED');});
+s.on('error',e=>finish(e.code==='ECONNRESET'));
+s.on('end',()=>finish(true));
+s.on('close',()=>finish(false));
 s.end(JSON.stringify({version:1,operation:'submit',nonce:'a'.repeat(64)}));
 JS
 stop_units
