@@ -28,3 +28,23 @@ test('activation retains the exact private Node runtime across checks and restar
   assert.ok(s.includes('"$node" --experimental-strip-types --test'));
   assert.ok(!s.includes('/usr/bin/node'));
 });
+
+test('activation requires the exact reviewed source manifest and offline contract blobs',()=>{
+  const s=readFileSync(script,'utf8');
+  const match=s.match(/<<'SOURCE_DIFF'\n([\s\S]*?)\nSOURCE_DIFF/);
+  assert.ok(match);
+  const rows=match[1].split('\n');
+  assert.equal(rows.length,26);
+  assert.equal(new Set(rows).size,26);
+  assert.deepEqual(rows.filter(x=>x.startsWith('M\t')),[
+    'M\tsrc/auth/mcp-resource.ts',
+    'M\tsrc/mcp/oauth-http-lab.ts',
+    'M\tsrc/providers/linkedin-rest-video-contract.ts',
+    'M\tsrc/runtime/public-connection.ts'
+  ]);
+  assert.equal(rows.filter(x=>x.startsWith('A\t')).length,22);
+  assert.ok(s.includes('diff --no-renames --name-status "$old" "$new" -- src'));
+  assert.ok(s.includes('"$actual_source_diff" != "$expected_source_diff"'));
+  assert.ok(s.includes('2d2b64ad754165ccc7cdc391334b412da0103378'));
+  assert.ok(s.includes('a87a97a26576b6c8e66d3cc5cdf1add069183962'));
+});
