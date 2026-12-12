@@ -6,4 +6,17 @@ The installer materializes the same verified native library closure under /opt/s
 
 On a handled failure the installer stops the decoder before removing newly created paths/units/account. If termination or cleanup cannot be verified it fails closed and leaves the lab/lock for manual inspection. It does not claim crash-atomic installation under SIGKILL or host reboot. Do not retry blindly if the lock or partial stage remains. To withdraw a successful unused stage, use the same pinned checkout: bash scripts/smm-video-decoder-retire.sh retire-unused-stage. Retirement refuses active/enabled units, mismatched revision or unit contents, account processes, mounted trees, or any broker state beyond the empty input directory. It does not recursively delete broker data. Once actual jobs exist, use a separately reviewed migration/retirement procedure.
 
-Before real media, verify native package patch status and stage evidence, create the dedicated broker lifecycle and owner-bound gateway IPC, enforce immutable input, disk quota and durable cleanup, and test recovery. No public socket access or automatic provider upload is introduced. This provisioning candidate has not been run on OVH yet.
+Before real media, verify native package patch status and stage evidence, create the dedicated broker lifecycle and owner-bound gateway IPC, enforce immutable input, disk quota and durable cleanup, and test recovery. No public socket access or automatic provider upload is introduced. The initial provisioning attempt ran on OVH and stopped at the sudo-policy gate; see below.
+
+## First provisioning attempt — 2026-12-12
+
+At revision 482b79c35993f2008835034d748d8968ba7a7b14, CI 49016868986 succeeded and the operator reported:
+
+```text
+VIDEO_PROVISION_FRESH_PREFLIGHT_OK
+VIDEO_HOST_DEPENDENCY_PREFLIGHT_OK
+VIDEO_ACCOUNT_SUDO_DENIED_PREFLIGHT
+VIDEO_PROVISION_ROLLED_BACK
+```
+
+The original gate received a successful sudo policy listing but discarded its output. This is not sufficient to diagnose the exact rule or distinguish policy behavior from an operator-context issue. No decoder units or runtime paths had yet been created. The new gate validates sudoers syntax, queries the effective account policy from root, and accepts only exit code 1 with the explicit account-specific denial message under the C locale. Exit code 0 or any ambiguous error retains the hard stop and rollback. It logs classification only, not potentially sensitive policy command arguments. The account/group absence preflight now uses explicit conditionals rather than relying on negated commands with errexit. No sudoers policy modification or permission grant is made. Do not retry repeatedly if the corrected gate reports a listed or unverified policy; inspect effective host rules locally first.
