@@ -32,3 +32,27 @@ The operator recreated the locked non-login account temporarily, confirmed only 
 ## Third staging attempt — 2026-12-12
 
 The operator reported that 7ab534406ae62adddae58d686066824a72803852 again returned VIDEO_ACCOUNT_SUDO_POLICY_RC=0, VIDEO_ACCOUNT_SUDO_POLICY_LISTED and VIDEO_PROVISION_ROLLED_BACK. The earlier manual audit explicitly denied privileges. A root query using sudo -l -U may return zero despite an explicit target denial (the command successfully lists the target policy). The classifier now accepts only an exact single denial message for the fixed account and current short or full hostname, with status 0 or 1; an actual grant, mixed output, wrong user/host, blank output, or unexpected status remains blocked. No sudoers change. The new policy-selftest mode runs entirely without sudo and includes both status variants and negative cases; the core CI invokes it. The revised installer must still be verified on OVH. The actual captured output of the failed installer was not retained, so the exact cause remains subject to confirmation at the next run.
+
+## Successful dedicated decoder staging — 2026-12-12
+
+The operator reported successful staging at revision `76b1b8dc7bd5658eddbfdcefd4509ae11a922091`:
+
+```text
+VIDEO_SUDO_POLICY_SELFTEST_OK
+VIDEO_PROVISION_FRESH_PREFLIGHT_OK
+VIDEO_HOST_DEPENDENCY_PREFLIGHT_OK
+VIDEO_ACCOUNT_SUDO_POLICY_RC=0
+VIDEO_ACCOUNT_NO_SUDO_VERIFIED
+VIDEO_DEDICATED_ACCOUNT_READY
+VIDEO_PRIVATE_NATIVE_FILES_READY=216
+VIDEO_OPERATOR_UID_DENIED
+VIDEO_DEDICATED_UID_DECODE_OK
+VIDEO_DECODER_STAGED_REVISION=76b1b8dc7bd5658eddbfdcefd4509ae11a922091
+VIDEO_DECODER_SOCKET_DISABLED
+VIDEO_SYNTHETIC_INPUT_REMOVED
+NO_GATEWAY_CHANGE
+NO_REAL_VIDEO_TRANSFER
+NO_PUBLICATION
+```
+
+This confirms the corrected strict sudo denial classifier on the actual host, fresh dedicated account, installed decoder runtime, successful synthetic fixed-endpoint decoding, operator UID denial and disabled end state. CI run 49018102489 was still in progress at initial verification. The staged revision remains the exact original commit above, not this subsequent documentation commit. No permanent broker daemon, owner-bound gateway IPC, real media intake, provider transfer or publication is certified. No reboot persistence test was performed. Do not rerun fresh provisioning over the existing installation; retain the staged revision for subsequent integration and use the exact pinned revision for unused-stage retirement if necessary.
