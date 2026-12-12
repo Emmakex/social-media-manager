@@ -28,11 +28,16 @@ made_unit=0
 started=0
 success=0
 stop_decoder(){
-  sudo systemctl stop "$socket"
-  sudo systemctl stop 'smm-video-decoder@*.service'
-  local remaining
-  remaining="$(sudo systemctl list-units --plain --no-legend --state=active,activating,deactivating "$socket" 'smm-video-decoder@*.service')"
-  [[ -z "$remaining" ]] && sudo test ! -e /run/smm-video-decoder.sock
+  sudo systemctl stop "$socket" || return 1
+  local remaining instances name
+  instances="$(sudo systemctl list-units --plain --no-legend --state=active,activating,deactivating 'smm-video-decoder@*.service')" || return 1
+  while read -r name _; do
+    [[ -z "$name" ]] && continue
+    [[ "$name" == smm-video-decoder@*.service ]] || return 1
+    sudo systemctl stop "$name" || return 1
+  done <<< "$instances"
+  remaining="$(sudo systemctl list-units --plain --no-legend --state=active,activating,deactivating "$socket" 'smm-video-decoder@*.service')" || return 1
+  [[ -z "$remaining" ]] && sudo test ! -e /run/smm-video-decoder.sock && sudo test ! -L /run/smm-video-decoder.sock
 }
 cleanup(){
   local rc=$?
@@ -47,7 +52,7 @@ cleanup(){
   if [[ "$success" != 1 ]]; then
     if [[ "$made_socket" == 1 ]]; then sudo rm -f -- "$units/$socket"; fi
     if [[ "$made_unit" == 1 ]]; then sudo rm -f -- "$units/$unit"; fi
-    sudo systemctl daemon-reload
+    if [[ "$made_socket" == 1 || "$made_unit" == 1 ]]; then sudo systemctl daemon-reload; fi
     # Fresh paths created by this invocation only. Input can only be synthetic.
     if [[ "$made_state" == 1 ]]; then sudo rm -rf -- "$state"; fi
     if [[ "$made_base" == 1 ]]; then sudo rm -rf -- "$base"; fi
@@ -174,7 +179,8 @@ sudo install -m 0444 "$scratch/package.json" "$root/app/package.json"
 sudo install -m 0444 "$scratch/package.json" "$base/client/package.json"
 sudo install -m 0444 /etc/ld.so.cache "$root/etc/ld.so.cache"
 sudo cmp -s /etc/ld.so.cache "$root/etc/ld.so.cache"
-sudo install -m 0444 /dev/null "$root/input/source.mp4"
+touch "$scratch/empty"
+sudo install -m 0444 "$scratch/empty" "$root/input/source.mp4"
 # Broker can traverse its private state root; no gateway UID membership.
 sudo chown "$account:$account" "$state"
 sudo install -m 0644 "$scratch/deploy/video/$socket" "$units/$socket"
