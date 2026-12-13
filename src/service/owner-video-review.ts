@@ -51,6 +51,12 @@ export class OwnerVideoReviewService{
     return Object.freeze({draftId,planId,hash,csrf,title:p.title,text:p.text,visibility:p.visibility,account:'linkedin-personal' as const,
       video:p.video,expiresAt:p.expiresAt,publicationEnabled:false as const});
   }
+  // Read-only preview descriptor. Does not issue or consume an approval challenge.
+  async previewDescriptor(c:Context,token:string,draftId:string,planId:string,reviewHash:string){
+    const {p,hash}=await this.#snapshot(c,token,draftId,planId);
+    if(hash!==reviewHash)throw Error('video preview binding mismatch');
+    return Object.freeze({video:p.video,expiresAt:p.expiresAt});
+  }
   async approve(c:Context,token:string,draftId:string,planId:string,hash:string,csrf:string,confirm:string){
     this.#auth(c,token);
     if(confirm!=='yes'||!hex(hash)||!hex(csrf))throw Error('explicit confirmation required');

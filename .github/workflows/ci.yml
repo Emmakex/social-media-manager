@@ -91,6 +91,10 @@ jobs:
         env:
           SMM_MONGO_INTEGRATION: '1'
         run: node --experimental-strip-types --test test/mongo-image-review.integration.ts
+      - name: Real isolated Mongo video review evidence
+        env:
+          SMM_MONGO_INTEGRATION: '1'
+        run: node --experimental-strip-types --test test/mongo-video-review.integration.ts
       - name: Durable image publication simulation (no provider network)
         env:
           SMM_IMAGE_SIMULATION_LAB: '1'

@@ -1,0 +1,5 @@
+# Private video preview candidate
+
+A broker-side bounded range reader returns at most 4 MiB from the original validated file after verifying its full digest, inode, journal and recovery state. The browser-side response candidate accepts one explicit forward byte range, rechecks owner session and exact review hash before and after the broker port, and returns a no-store same-origin MP4 partial response. There is no public file URL or direct gateway access to broker storage. The existing browser screen remains metadata-only until authenticated IPC and HTTP ingress are integrated. The reader currently hashes the entire original for each range; performance and rate limiting need real browser testing. No suffix/multipart ranges, external URLs, provider calls or publication.
+
+CI also exercises unique review evidence using independent clients on disposable loopback MongoDB. Production Mongo role, schema provisioning, broker IPC, private player, HTTP header/abort propagation, and separate execution authorization are not activated.

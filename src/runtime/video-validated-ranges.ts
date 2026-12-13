@@ -17,7 +17,7 @@ async function privateDir(p:string){
   if(resolve(p)!==p||await realpath(p)!==p||!s.isDirectory()||s.uid!==process.getuid?.()||(s.mode&0o7777)!==0o700)deny();
 }
 async function inspect(root:string,approved:Identity,init:ReturnType<typeof parseVideoInitialization>|null,
-  consume:Consume|null,now:()=>number,signal?:AbortSignal){
+  consume:Consume|null,now:()=>number,signal?:AbortSignal,preview?:Readonly<{first:number;last:number;capture:(b:Buffer)=>void}>){
   const expected=Object.freeze({...approved});
   if(!/^[a-f0-9]{64}$/.test(expected.sha256))deny();
   await privateDir(root);await privateDir(join(root,'input'));
@@ -60,7 +60,14 @@ async function inspect(root:string,approved:Identity,init:ReturnType<typeof pars
         await check();
       }
       await verifyDigest();
-      if(init===null)return Object.freeze({byteLength:expected.byteLength,parts:0,digestVerified:true,contractOnly:true,publicationEnabled:false});
+      if(init===null){
+        if(preview){
+          const bytes=Buffer.alloc(preview.last-preview.first+1);
+          await readExact(bytes,preview.first);await check();
+          preview.capture(bytes);
+        }
+        return Object.freeze({byteLength:expected.byteLength,parts:0,digestVerified:true,contractOnly:true,publicationEnabled:false});
+      }
       if(consume===null)deny();
       const aggregate=createHash('sha256');
       let count=0;
@@ -87,4 +94,16 @@ export function verifyValidatedVideoSourceCandidate(root:string,approved:Identit
 export function inspectValidatedVideoRangesCandidate(root:string,approved:Identity,rawInitialization:unknown,
   consume:Consume,now=Date.now,signal?:AbortSignal){
   return inspect(root,approved,parseVideoInitialization(rawInitialization,approved.byteLength,now(),'large-offline'),consume,now,signal);
+}
+
+// Broker-side only, under the same exclusive external flock as the upload reader.
+// Never run in the public gateway UID. Full digest and inode checked before release.
+export async function readValidatedVideoPreviewRangeCandidate(root:string,approved:Identity,first:number,last:number,now=Date.now,signal?:AbortSignal){
+  const expected=Object.freeze({...approved});
+  if(!Number.isSafeInteger(expected.byteLength)||expected.byteLength<16||expected.byteLength>160*1024*1024||
+    !Number.isSafeInteger(first)||!Number.isSafeInteger(last)||first<0||last<first||last>=expected.byteLength||last-first+1>4*1024*1024)deny();
+  let bytes:Buffer|undefined;
+  await inspect(root,expected,null,null,now,signal,{first,last,capture:b=>{bytes=b;}});
+  if(!bytes||signal?.aborted)deny();
+  return bytes;
 }

@@ -6,7 +6,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { createHash } from 'node:crypto';
 import { openVideoJobJournalCandidate } from '../src/runtime/video-job-journal.ts';
-import { inspectValidatedVideoRangesCandidate } from '../src/runtime/video-validated-ranges.ts';
+import { inspectValidatedVideoRangesCandidate,readValidatedVideoPreviewRangeCandidate } from '../src/runtime/video-validated-ranges.ts';
 import { createVideoUploadSequenceCandidate,videoUploadReviewHashCandidate } from '../src/providers/linkedin-video-upload-sequence.ts';
 import { claimVideoUploadAttemptCandidate } from '../src/runtime/video-upload-attempt-journal.ts';
 import { createVideoUploadHttpsPolicy } from '../src/providers/linkedin-video-upload-https.ts';
@@ -221,5 +221,21 @@ test('wrong endpoint, redirect and unvalidated source fail before further provid
       now,checkpoint:async()=>{},authorize:async()=>{},exchange:async()=>{calls++;throw Error('must not send');}
     });
     await assert.rejects(seq.run());assert.equal(calls,0);
+  });
+});
+
+test('private preview returns only exact bounded bytes from the validated original',async()=>{
+  await fixture(131100,true,async(root,identity)=>{
+    const before=await readFile(join(root,'video-jobs.sqlite'));
+    const bytes=await readValidatedVideoPreviewRangeCandidate(root,identity,65530,65542,now);
+    assert.deepEqual(bytes,Buffer.concat([Buffer.alloc(6),Buffer.alloc(7,1)]));
+    await assert.rejects(readValidatedVideoPreviewRangeCandidate(root,identity,0,identity.byteLength,now));
+    await assert.rejects(readValidatedVideoPreviewRangeCandidate(root,{...identity,sha256:'f'.repeat(64)},0,15,now));
+    const signal=AbortSignal.abort();
+    await assert.rejects(readValidatedVideoPreviewRangeCandidate(root,identity,0,15,now,signal));
+    assert.deepEqual(await readFile(join(root,'video-jobs.sqlite')),before);
+  });
+  await fixture(100,false,async(root,identity)=>{
+    await assert.rejects(readValidatedVideoPreviewRangeCandidate(root,identity,0,15,now));
   });
 });
