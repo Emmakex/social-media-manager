@@ -54,7 +54,10 @@ export async function readVideoIntakeFrameCandidate(input:Readable){
           const k=Math.min(remainder.length,64*1024),b=remainder.subarray(0,k);
           remainder=remainder.subarray(k);count+=k;yield b;
         }
-        if(count!==header.byteLength)deny();
+        if(count!==header.byteLength){
+          console.error('VIDEO_INTAKE_SHORT_EOF bodyBytes='+count+' expectedBytes='+header.byteLength);
+          deny();
+        }
       }finally{if(!ended)input.destroy();}
     }
     return Object.freeze({header,body:body(),close(){input.destroy();}});
