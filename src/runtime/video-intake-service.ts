@@ -27,17 +27,19 @@ async function run(){
   const input=new PassThrough({highWaterMark:64*1024});
   const fd=createReadStream('',{fd:0,autoClose:false,highWaterMark:64*1024});
   input.on('error',()=>{});
+  let reason='unspecified',received=0;
+  const started=performance.now();
   const abort=()=>{controller.abort();input.destroy();fd.destroy();};
-  fd.on('error',abort);
+  fd.on('error',()=>{reason='input-error';abort();});
   let idle:ReturnType<typeof setTimeout>|undefined;
-  const reset=()=>{if(idle)clearTimeout(idle);idle=setTimeout(abort,10000);};
-  const total=setTimeout(abort,Math.max(1,Math.min(120000,grant.expiresAt-Date.now())));
+  const reset=()=>{if(idle)clearTimeout(idle);idle=setTimeout(()=>{reason='input-idle';abort();},10000);};
+  const total=setTimeout(()=>{reason='approval-or-total-deadline';abort();},Math.max(1,Math.min(120000,grant.expiresAt-Date.now())));
   try{
     const approved=await grant.consume(ledger);
     const pending=await beginVideoIntakeRecoveryCandidate(root);
     reset();
-    fd.on('data',reset);
-    fd.once('end',()=>{if(idle)clearTimeout(idle);});
+    fd.on('data',(b:Buffer)=>{received+=b.byteLength;reset();});
+    fd.once('end',()=>{if(reason==='unspecified')reason='input-eof';if(idle)clearTimeout(idle);});
     fd.pipe(input);
     await acceptInstalledVideoIntakeCandidate(input,approved,grant.check,controller.signal);
     if(controller.signal.aborted)deny();
@@ -45,6 +47,11 @@ async function run(){
     await new Promise<void>((ok,fail)=>process.stdout.write(JSON.stringify({
       version:1,state:'queued',decoderVerified:false,publicationEnabled:false
     }),e=>e?fail(e):ok()));
+  }catch(e){
+    // Diagnostic only; count includes the small canonical frame header.
+    console.error('VIDEO_INTAKE_FAILURE reason='+reason+' framedBytes='+received+
+      ' elapsedMs='+Math.round(performance.now()-started));
+    throw e;
   }finally{clearTimeout(total);if(idle)clearTimeout(idle);fd.unpipe(input);input.destroy();fd.destroy();ledger.close();}
 }
 try{await run();}catch{console.error('VIDEO_INTAKE_SERVICE_REJECTED');process.exitCode=1;}
