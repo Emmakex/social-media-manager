@@ -23,7 +23,7 @@ cleanup(){
   trap - EXIT
   if [[ "$rc" != 0 ]]; then printf 'VIDEO_QUOTA_FAILED_AT=%s RC=%s\n' "$stage" "$rc" >&2; fi
   # Never recursively remove a mounted filesystem or a live loop backing file.
-  if [[ "$mounted" == 1 ]]; then
+  if [[ "$mounted" == 1 ]] || { [[ -n "$lab" ]] && mountpoint -q "$lab/volume"; }; then
     if [[ "$(findmnt -rn -M "$lab/volume" -o SOURCE)" != "$loop" ]] ||
        ! sudo umount -- "$lab/volume"; then
       echo VIDEO_QUOTA_CLEANUP_BLOCKED >&2
@@ -92,7 +92,9 @@ sudo chmod 0600 "$image"
 [[ "$(sudo stat -c '%u:%a:%s' "$image")" == '0:600:201326592' ]]
 blocks="$(sudo stat -c %b "$image")"
 (( blocks * 512 >= 201326592 ))
-sudo mkfs.ext4 -q -F -m 0 -E lazy_itable_init=0,lazy_journal_init=0 "$image"
+sudo mkfs.ext4 -q -F -m 0 -E nodiscard,lazy_itable_init=0,lazy_journal_init=0 "$image"
+blocks="$(sudo stat -c %b "$image")"
+(( blocks * 512 >= 201326592 ))
 stage=mount-lab
 loop="$(sudo losetup --find --show --nooverlap "$image")"
 [[ "$loop" =~ ^/dev/loop[0-9]+$ ]]
