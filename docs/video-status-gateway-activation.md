@@ -37,3 +37,27 @@ The operator's read-only recovery check returned Result=success, NRestarts=0, Ex
 The operator ran d5e539ca39b1e02e7272511d541b4bf594fba7d5: private Node, exact manifest, baseline, TypeScript, all nine targeted tests, and local idle passed. Rollback was armed; the installer then reported effective-working-directory RC=1 and VIDEO_STATUS_GATEWAY_ROLLED_BACK. The candidate restart had not yet been requested at that failed stage. The old rollback implementation nevertheless restarted the previous service. This proves an effective configuration mismatch, not a Node or application failure. A later existing drop-in or a different loaded user-unit directory is a plausible explanation; the exact local filename is not yet observed.
 
 The revised installer reads the manager's actual DropInPaths, requires an existing canonical writable service-specific user directory, and chooses a new unique filename lexically after every loaded drop-in. Existing overrides are never modified. The original list must remain unchanged before installing; after reload the loaded list must equal the original plus exactly the new file. Both effective WorkingDirectory and ExecStart must match the pinned candidate before requesting a restart. If these checks fail, rollback removes only the candidate override, reloads the old configuration, verifies the old working directory and original PID, and does not restart the gateway unless a candidate restart had already been requested. The earlier runtime, reviewed commit, scopes and sockets are unchanged. Static regressions cover the new guards; the actual OVH precedence and new activation remain to be verified. No upload or publication occurred.
+
+## Successful gateway status activation — 2026-12-13
+
+Operator-reported successful activation using installer f46efee75ed7887899300a194abe4d4fdef5da5a (CI 49084182891 success), deploying reviewed gateway revision 9fcfe1a11d1d89feeeba820134f79d5d7d52d512. The observed prior override basename was zzzzzzzzz-video-reference-smm-video-restore-1797090006-3781444.conf, confirming why the earlier fixed-name override could lose precedence. The new installer verified effective override, listener readiness, private Node continuity, unchanged OAuth metadata and anonymous denial. TypeScript and all nine targeted tests passed. Operator output:
+
+```text
+VIDEO_STATUS_DROPIN_PRECEDENCE_PLAN_OK
+VIDEO_STATUS_PRIVATE_NODE_VERIFIED
+VIDEO_STATUS_EXACT_SOURCE_MANIFEST_VERIFIED
+VIDEO_STATUS_GATEWAY_BASELINE_VERIFIED
+VIDEO_STATUS_LOCAL_IDLE_VERIFIED
+VIDEO_STATUS_ROLLBACK_ARMED
+VIDEO_STATUS_EFFECTIVE_OVERRIDE_VERIFIED
+VIDEO_STATUS_GATEWAY_LISTENER_READY
+VIDEO_STATUS_PRIVATE_NODE_UNCHANGED
+VIDEO_STATUS_GATEWAY_MODE_ACTIVE
+VIDEO_STATUS_OAUTH_METADATA_UNCHANGED
+VIDEO_STATUS_ANONYMOUS_DENIED
+NO_NEW_OAUTH_SCOPES
+NO_REAL_VIDEO_TRANSFER
+NO_PUBLICATION
+```
+
+This confirms the candidate process started and passed local checks, with the independent rollback timer armed at the time of the report. The ChatGPT connector still advertises its previous eleven tools in this session; the new status tool has not yet been invoked with the real connected identity. Refresh tool discovery and validate authenticated status and continued availability of the prior tools before stopping the rollback timer. If the timer has already fired, do not claim the new mode remains active; inspect current state first. No merge, ingestion, provider upload or publication occurred.
