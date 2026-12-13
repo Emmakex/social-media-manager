@@ -95,11 +95,14 @@ async function sendToVideoSocketCandidate(path:string,approved:Approved,body:Asy
   const socket=createConnection({path,allowHalfOpen:true});
   socket.on('error',()=>{});
   const controller=new AbortController();
+  let phase='connect',reason='unspecified',n=0;
+  const started=performance.now();
   const abort=()=>{controller.abort();socket.destroy();};
-  const timer=setTimeout(abort,120_000);
-  socket.setTimeout(10_000,abort);
-  signal?.addEventListener('abort',abort,{once:true});
-  if(signal?.aborted)abort();
+  const externalAbort=()=>{reason='outer-abort';abort();};
+  const timer=setTimeout(()=>{reason='total-deadline';abort();},120_000);
+  socket.setTimeout(10_000,()=>{reason='socket-idle';abort();});
+  signal?.addEventListener('abort',externalAbort,{once:true});
+  if(signal?.aborted)externalAbort();
   try{
     await once(socket,'connect',{signal:controller.signal});
     const response=(async()=>{
@@ -108,20 +111,25 @@ async function sendToVideoSocketCandidate(path:string,approved:Approved,body:Asy
       return parseReply(decodeVideoWorkerMessage(Buffer.concat(chunks,n)));
     })();
     // Observe rejection immediately even while the sender is backpressured.
-    response.catch(()=>{socket.destroy();});
+    response.catch(()=>{if(reason==='unspecified')reason='invalid-or-closed-receipt';socket.destroy();});
     async function write(b:Uint8Array){
       if(controller.signal.aborted||socket.destroyed)deny();
       await new Promise<void>((ok,fail)=>socket.write(b,e=>e?fail(e):ok()));
     }
+    phase='header';
     await write(encodeVideoIntakeHeaderCandidate(header));
-    let n=0;
+    phase='body';
     for await(const b of body){
       if(!(b instanceof Uint8Array)||b.byteLength>header.byteLength-n)deny();
       for(let off=0;off<b.length;off+=64*1024)await write(b.subarray(off,off+64*1024));
       n+=b.byteLength;
     }
     if(controller.signal.aborted||n!==header.byteLength)deny();
+    phase='receipt';
     socket.end();
     return await response;
-  }catch{deny();}finally{clearTimeout(timer);signal?.removeEventListener('abort',abort);socket.destroy();}
+  }catch{
+    console.error('VIDEO_SOCKET_FAILURE phase='+phase+' reason='+reason+' bodyBytes='+n+' elapsedMs='+Math.round(performance.now()-started));
+    deny();
+  }finally{clearTimeout(timer);signal?.removeEventListener('abort',externalAbort);socket.destroy();}
 }
