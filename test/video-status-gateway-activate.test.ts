@@ -48,3 +48,14 @@ test('activation requires the exact reviewed source manifest and offline contrac
   assert.ok(s.includes('2d2b64ad754165ccc7cdc391334b412da0103378'));
   assert.ok(s.includes('a87a97a26576b6c8e66d3cc5cdf1add069183962'));
 });
+
+test('activation distinguishes listener readiness from post-start assertions',()=>{
+  const s=readFileSync(script,'utf8');
+  for(const name of ['effective-working-directory','restart-gateway','wait-for-gateway','compare-metadata','anonymous-denial','verify-new-argv','verify-node-continuity','verify-rollback-timer']){
+    assert.ok(s.includes('stage='+name),name);
+  }
+  assert.ok(s.includes('deadline=$((SECONDS+90))'));
+  assert.ok(s.includes('metadata > "$state/metadata-after.json" 2>/dev/null'));
+  assert.ok(s.includes('VIDEO_STATUS_GATEWAY_LISTENER_READY'));
+  assert.ok(s.includes('VIDEO_STATUS_ACTIVATION_FAILED_STAGE=%s RC=%s'));
+});
