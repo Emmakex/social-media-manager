@@ -47,3 +47,57 @@ test('invalid target and pre-aborted request fail closed before DNS; no network 
   const c=new AbortController();c.abort();
   await assert.rejects(retrieveVideoCandidate('/not-used',raw,host,'video/mp4',c.signal),{message:'video retrieval rejected or unavailable'});
 });
+
+import { createHash } from 'node:crypto';
+import { mkdtemp,realpath,mkdir,readFile,rm,readdir } from 'node:fs/promises';
+import { join } from 'node:path';
+import { tmpdir } from 'node:os';
+import { forwardVideoReplyCandidate,checkVideoForwardHeadersCandidate } from '../src/providers/chatgpt-video-download.ts';
+import { openVideoJobJournalCandidate } from '../src/runtime/video-job-journal.ts';
+import { startVideoIntakeSocketCandidate,sendVideoIntakeSocketCandidate } from '../src/runtime/video-intake-socket.ts';
+const bytes=Buffer.alloc(149000,7);bytes.writeUInt32BE(16);bytes.write('ftyp',4);
+const approved={sha256:createHash('sha256').update(bytes).digest('hex'),byteLength:bytes.length};
+const yes=async()=>{};
+const headers={'content-type':'video/mp4','content-length':String(bytes.length)};
+const body=async function* (b:Buffer){yield b.subarray(0,7);yield b.subarray(7);};
+test('forwarding rejects different length, media type, ranges and encoding before socket',()=>{
+  const r={status:200,headers};
+  checkVideoForwardHeadersCandidate(r,approved);
+  for(const h of [{...headers,'content-length':'16'},{...headers,'content-type':'image/png'},
+    {...headers,'content-range':'bytes 0-149000/149001'},{...headers,'transfer-encoding':'chunked'},
+    {...headers,'content-encoding':'gzip'}])assert.throws(()=>checkVideoForwardHeadersCandidate({status:200,headers:h},approved));
+  assert.throws(()=>checkVideoForwardHeadersCandidate({status:206,headers},approved));
+});
+async function fixture(fn:(root:string,socket:string)=>Promise<void>){
+  const root=await mkdtemp(join(await realpath(tmpdir()),'smm-vforward-'));
+  const socket=join(root,'socket');
+  try{await mkdir(socket,{mode:0o700});await mkdir(join(root,'input'),{mode:0o700});
+    const j=await openVideoJobJournalCandidate(root);j.close();await fn(root,socket);}
+  finally{await rm(root,{recursive:true,force:true});}
+}
+test('direct response forwarding preserves original bytes over actual Unix socket, no gateway file',async()=>{
+  await fixture(async(root,socket)=>{
+    const s=await startVideoIntakeSocketCandidate(socket,root,approved,yes,yes);
+    try{
+      const r=await forwardVideoReplyCandidate({status:200,headers,body:body(bytes),complete:()=>true},
+        approved,yes,(a,b,signal)=>sendVideoIntakeSocketCandidate(socket,a,b,signal));
+      assert.equal(r.state,'queued');
+      assert.deepEqual(await readFile(join(root,'input/source.mp4')),bytes);
+      assert.deepEqual((await readdir(root)).sort(),['input','socket','video-jobs.sqlite']);
+    }finally{await s.close();}
+  });
+});
+test('digest mismatch and incomplete response never produce successful EOF or queue',async()=>{
+  for(const [b,complete] of [[Buffer.from(bytes),false],[Buffer.alloc(bytes.length,9),true]] as const){
+    await fixture(async(root,socket)=>{
+      const s=await startVideoIntakeSocketCandidate(socket,root,approved,yes,yes);
+      try{
+        await assert.rejects(forwardVideoReplyCandidate({status:200,headers,body:body(b),complete:()=>complete},
+          approved,yes,(a,stream,signal)=>sendVideoIntakeSocketCandidate(socket,a,stream,signal)));
+        await s.close();
+        const j=await openVideoJobJournalCandidate(root,Date.now,true);
+        try{assert.equal(j.status().state,'idle');}finally{j.close();}
+      }finally{await s.close();}
+    });
+  }
+});
