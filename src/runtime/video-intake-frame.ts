@@ -2,6 +2,7 @@
 // Offline byte-stream contract for a future cross-UID socket. No URL, file path,
 // credentials or publication authority. Caller independently approves the digest.
 import { Readable } from 'node:stream';
+import { parseSignedVideoReceiveGrant,type SignedVideoReceiveGrant } from './video-receive-delegation.ts';
 import { VIDEO_STAGE_MAX_BYTES } from '../providers/chatgpt-video-stage.ts';
 import { decodeVideoWorkerMessage,VIDEO_WORKER_MESSAGE_MAX } from './video-worker-contract.ts';
 function deny():never{throw Error('video intake frame rejected');}
@@ -20,9 +21,23 @@ export function encodeVideoIntakeHeaderCandidate(v:VideoIntakeHeader){
   const prefix=Buffer.alloc(4);prefix.writeUInt32BE(b.length);
   return Buffer.concat([prefix,b]);
 }
+export function parseDelegatedVideoIntakeHeaderCandidate(v:unknown,now:number){
+  if(!v||typeof v!=='object'||Array.isArray(v)||Object.getPrototypeOf(v)!==Object.prototype)deny();
+  const o=v as Record<string,unknown>;
+  if(Object.keys(o).length!==3||o.version!==2||o.operation!=='delegated-receive'||!Object.hasOwn(o,'grant'))deny();
+  const grant=parseSignedVideoReceiveGrant(o.grant,now);
+  return Object.freeze({version:2 as const,operation:'delegated-receive' as const,grant,sha256:grant.approval.sha256,byteLength:grant.approval.byteLength});
+}
+export function encodeDelegatedVideoIntakeHeaderCandidate(grant:SignedVideoReceiveGrant,now:number){
+  const h=parseDelegatedVideoIntakeHeaderCandidate({version:2,operation:'delegated-receive',grant},now);
+  const b=Buffer.from(JSON.stringify({version:h.version,operation:h.operation,grant:h.grant}));
+  if(b.length>VIDEO_WORKER_MESSAGE_MAX)deny();const p=Buffer.alloc(4);p.writeUInt32BE(b.length);return Buffer.concat([p,b]);
+}
 // One header then exact body, terminated by EOF. One iterator owns all input.
 // Do not use on a live socket without an external bounded deadline.
-export async function readVideoIntakeFrameCandidate(input:Readable){
+export function readVideoIntakeFrameCandidate(input:Readable){return readFrame(input,parseVideoIntakeHeaderCandidate);}
+export function readDelegatedVideoIntakeFrameCandidate(input:Readable,now=Date.now){return readFrame(input,v=>parseDelegatedVideoIntakeHeaderCandidate(v,now()));}
+async function readFrame<H extends {byteLength:number}>(input:Readable,parse:(v:unknown)=>H){
   const iterator=input[Symbol.asyncIterator]();
   let remainder:Buffer=Buffer.alloc(0),ended=false,used=false;
   async function next(){
@@ -42,7 +57,7 @@ export async function readVideoIntakeFrameCandidate(input:Readable){
   try{
     const size=(await exact(4)).readUInt32BE(0);
     if(size<1||size>VIDEO_WORKER_MESSAGE_MAX)deny();
-    const header=parseVideoIntakeHeaderCandidate(decodeVideoWorkerMessage(await exact(size)));
+    const header=parse(decodeVideoWorkerMessage(await exact(size)));
     async function* body(){
       if(used)deny();used=true;
       let count=0;
