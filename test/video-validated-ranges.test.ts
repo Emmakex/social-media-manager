@@ -9,6 +9,8 @@ import { openVideoJobJournalCandidate } from '../src/runtime/video-job-journal.t
 import { inspectValidatedVideoRangesCandidate } from '../src/runtime/video-validated-ranges.ts';
 import { createVideoUploadSequenceCandidate,videoUploadReviewHashCandidate } from '../src/providers/linkedin-video-upload-sequence.ts';
 import { claimVideoUploadAttemptCandidate } from '../src/runtime/video-upload-attempt-journal.ts';
+import { createVideoUploadHttpsPolicy } from '../src/providers/linkedin-video-upload-https.ts';
+import { prepareVideoInitializeCandidate } from '../src/providers/linkedin-rest-video-contract.ts';
 const now=()=>2000;
 const partSize=4*1024*1024;
 async function fixture(length:number,validated:boolean,fn:(root:string,identity:{sha256:string;byteLength:number},init:unknown)=>Promise<void>){
@@ -158,5 +160,66 @@ test('exclusive durable upload claim survives close and rejects replay under a d
     const stages=raw.trim().split('\n').map(l=>JSON.parse(l).data.stage);
     assert.deepEqual(stages,['claimed','initialize-started','initialized','part-started','part-accepted','finalize-started','finalized','availability-started','pending']);
     await assert.rejects(claimVideoUploadAttemptCandidate(dir,{...identity,owner:plan.owner,planHash:'b'.repeat(64)},now));
+  });
+});
+
+test('upload HTTPS policy binds provider capability order and isolates bearer from signed PUTs',async()=>{
+  await fixture(partSize+100,true,async(root,identity,init)=>{
+    const plan={...identity,owner:'urn:li:person:fixture',expiresAt:50000};
+    const token='synthetic-token';
+    const calls:string[]=[];let i=0;
+    const raw=(status:number,body:unknown=null,etag:string|null=null)=>({status,
+      body:body===null?Buffer.alloc(0):Buffer.from(JSON.stringify(body)),contentType:body===null?null:'application/json',etag});
+    const transport=createVideoUploadHttpsPolicy(plan,token,async r=>{
+      calls.push(r.method);
+      assert.ok(r.signal instanceof AbortSignal);
+      if(r.method==='PUT'){
+        assert.equal(r.headers.authorization,undefined);
+        assert.equal(r.headers['linkedin-version'],undefined);
+        assert.equal(r.headers['content-type'],'application/octet-stream');
+        assert.equal(r.body.length,i===0?partSize:100);
+        return raw(200,null,'"part-'+i+++'"');
+      }
+      assert.equal(r.headers.authorization,'Bearer '+token);
+      if(r.url.endsWith('action=initializeUpload'))return raw(200,init);
+      if(r.url.endsWith('action=finalizeUpload')){
+        assert.deepEqual(JSON.parse(r.body.toString()).finalizeUploadRequest.uploadedPartIds,['part-0','part-1']);
+        return raw(204);
+      }
+      assert.equal(r.url,'https://api.linkedin.com/rest/videos/urn%3Ali%3Avideo%3Asynthetic');
+      return raw(200,{id:'urn:li:video:synthetic',owner:plan.owner,status:'AVAILABLE'});
+    },now);
+    const seq=createVideoUploadSequenceCandidate(root,plan,videoUploadReviewHashCandidate(plan),{
+      now,exchange:transport,checkpoint:async()=>{},authorize:async()=>{}
+    });
+    assert.equal((await seq.run()).state,'available');
+    assert.deepEqual(calls,['POST','PUT','PUT','POST','GET']);
+    await assert.rejects(transport(prepareVideoInitializeCandidate(plan.owner,plan.byteLength,'large-offline')));
+    assert.equal(calls.length,5);
+  });
+});
+test('wrong endpoint, redirect and unvalidated source fail before further provider operations',async()=>{
+  await fixture(100,true,async(_root,identity,init)=>{
+    const plan={...identity,owner:'urn:li:person:fixture',expiresAt:50000};
+    const first=prepareVideoInitializeCandidate(plan.owner,plan.byteLength,'large-offline');
+    let calls=0;
+    const transport=createVideoUploadHttpsPolicy(plan,'synthetic-token',async()=>{
+      calls++;return {status:200,body:Buffer.from(JSON.stringify(init)),contentType:'application/json',etag:null};
+    },now);
+    await transport(first);
+    await assert.rejects(transport({url:'https://example.com/other',method:'PUT',body:Buffer.alloc(100),headers:{'content-type':'application/octet-stream'}}));
+    await assert.rejects(transport(first));assert.equal(calls,1);
+    const redirect=createVideoUploadHttpsPolicy(plan,'synthetic-token',async()=>{
+      calls++;return {status:307,body:Buffer.alloc(0),contentType:null,etag:null};
+    },now);
+    await assert.rejects(redirect(first));await assert.rejects(redirect(first));assert.equal(calls,2);
+  });
+  await fixture(100,false,async(root,identity)=>{
+    const plan={...identity,owner:'urn:li:person:fixture',expiresAt:50000};
+    let calls=0;
+    const seq=createVideoUploadSequenceCandidate(root,plan,videoUploadReviewHashCandidate(plan),{
+      now,checkpoint:async()=>{},authorize:async()=>{},exchange:async()=>{calls++;throw Error('must not send');}
+    });
+    await assert.rejects(seq.run());assert.equal(calls,0);
   });
 });
