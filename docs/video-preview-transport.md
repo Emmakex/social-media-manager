@@ -1,0 +1,5 @@
+# Local video preview transport candidate
+
+Separate private Unix socket protocol, fixed production socket path /run/smm-video-preview.sock, canonical bounded request, exact binary length, nonce and request-bound digest. The nonce/checksum detects mixed or corrupted frames; it is not authentication. Trust depends on the systemd-created socket ACL and trusted broker/gateway identities. No path, URL, credentials or provider operations in request. At most 4 MiB per reply, 12-second deadline, cancellation, no automatic retry. The broker reader remains read-only and verifies original digest and journal. The launcher must enforce the existing exclusive flock and installed storage checks before invoking the accepted-stream adapter.
+
+Tests include actual disposable Unix socket round trips, rejected malformed frames and corrupted replies. No service is provisioned or activated by this commit. Dedicated systemd sandbox/socket, peer access checks, resource/connection limits, real browser MP4 playback and gateway composition remain required.
