@@ -37,7 +37,7 @@ test('actual nonblocking Unix descriptor: fs stream rejects delayed data; adapte
   const total=149254193;
   for(let i=0;i<total;i+=block.length)hash.update(block.subarray(0,Math.min(block.length,total-i)));
   const expected=hash.digest('hex');
-  const old="import {createReadStream} from 'node:fs'; const s=createReadStream('',{fd:0,autoClose:false});let n=0;s.on('data',b=>n+=b.length);s.on('error',e=>{console.error(e.code,n);process.exitCode=9;});";
+  const old="import {createReadStream} from 'node:fs'; const s=createReadStream('',{fd:0,autoClose:false});let n=0;s.on('data',b=>n+=b.length);s.on('error',e=>{console.error(JSON.stringify({code:e.code,n}));process.exitCode=9;});";
   const next="import {createHash} from 'node:crypto';import {createVideoSocketInputCandidate} from "+JSON.stringify(moduleUrl)+";const a=createVideoSocketInputCandidate(new AbortController().signal);let n=0;const h=createHash('sha256');for await(const b of a.input){n+=b.length;h.update(b);}process.stdout.write(JSON.stringify({n,sha:h.digest('hex'),retries:a.diagnostics().transientReads}));";
   const py=String.raw`
 import json,socket,subprocess,sys,time
@@ -53,7 +53,7 @@ def run(js,good):
         # Force an actual interval with no bytes available, not an all-buffered fixture.
         if not good:
             _,err=p.communicate(timeout=10)
-            assert p.returncode==9 and b'EAGAIN 65536' in err, (p.returncode,err)
+            assert p.returncode==9 and json.loads(err)==dict(code='EAGAIN',n=65536), (p.returncode,err)
             return
         time.sleep(.25)
         total=149254193
