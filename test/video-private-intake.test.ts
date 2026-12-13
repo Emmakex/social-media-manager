@@ -1,7 +1,7 @@
 // Copyright (c) 2026 Eduardo Yauri. All rights reserved.
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtemp,realpath,mkdir,rm,readdir,readFile,lstat,writeFile,symlink } from 'node:fs/promises';
+import { mkdtemp,realpath,mkdir,rm,readdir,readFile,lstat,writeFile,symlink,open } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { createHash } from 'node:crypto';
@@ -84,5 +84,39 @@ test('orphan final file and revocation before queueing require explicit recovery
   await fixture(async(root,input)=>{
     await writeFile(join(input,'source.mp4'),bytes,{mode:0o444});
     assert.equal((await inspectVideoIntakeCandidate(root)).state,'recovery-required');
+  });
+});
+
+test('full-size 149254193-byte synthetic transfer preserves exact bytes without accumulating the file',async()=>{
+  const length=149254193,chunkSize=64*1024;
+  function* chunks(){
+    for(let n=0;n<length;n+=chunkSize){
+      const b=Buffer.alloc(Math.min(chunkSize,length-n),0x5a);
+      if(n===0){b.writeUInt32BE(16);b.write('ftyp',4);}
+      yield b;
+    }
+  }
+  const expectedHash=createHash('sha256');
+  for(const b of chunks())expectedHash.update(b);
+  const e={sha256:expectedHash.digest('hex'),byteLength:length};
+  await fixture(async(root,input)=>{
+    const r=await receiveVideoIntakeCandidate(root,{
+      status:200,headers:{'content-type':'video/mp4','content-length':String(length)},
+      body:(async function*(){yield* chunks();})()
+    },e,auth);
+    assert.equal(r.request.byteLength,length);
+    assert.equal(r.request.sha256,e.sha256);
+    const f=await open(join(input,'source.mp4'),'r');
+    try{
+      const h=createHash('sha256'),b=Buffer.alloc(chunkSize);
+      let n=0;
+      while(n<length){
+        const {bytesRead}=await f.read(b,0,Math.min(b.length,length-n),n);
+        assert.ok(bytesRead>0);h.update(b.subarray(0,bytesRead));n+=bytesRead;
+      }
+      assert.equal(h.digest('hex'),e.sha256);
+      assert.equal((await f.stat()).size,length);
+    }finally{await f.close();}
+    assert.equal((await inspectVideoIntakeCandidate(root)).state,'occupied');
   });
 });
