@@ -36,3 +36,30 @@ test('reject truncated, excess and invalid frames before accepting a complete bo
   assert.throws(()=>parseVideoIntakeHeaderCandidate({...header,byteLength:160*1024*1024+1}));
   assert.throws(()=>parseVideoIntakeHeaderCandidate({...header,sha256:'f'}));
 });
+
+import { mkdtemp,realpath,mkdir,readdir,readFile,rm } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { openVideoJobJournalCandidate } from '../src/runtime/video-job-journal.ts';
+import { acceptVideoIntakeCandidate } from '../src/runtime/video-intake-handler.ts';
+test('framed broker handler binds independently approved digest and retains original bytes',async()=>{
+  const root=await mkdtemp(join(await realpath(tmpdir()),'smm-frame-intake-'));
+  const input=join(root,'input');
+  try{
+    await mkdir(input,{mode:0o700});
+    const j=await openVideoJobJournalCandidate(root);j.close();
+    const mp4=Buffer.alloc(64,7);mp4.writeUInt32BE(16);mp4.write('ftyp',4);
+    const approved={sha256:createHash('sha256').update(mp4).digest('hex'),byteLength:mp4.length};
+    const h=parseVideoIntakeHeaderCandidate({version:1,operation:'receive',...approved});
+    const frame=()=>Readable.from([encodeVideoIntakeHeaderCandidate(h),mp4]);
+    const yes=async()=>{};
+    await assert.rejects(acceptVideoIntakeCandidate(root,frame(),{...approved,sha256:'a'.repeat(64)},yes,yes));
+    await assert.rejects(acceptVideoIntakeCandidate(root,frame(),approved,yes,async()=>{throw Error('mount unavailable');}));
+    assert.deepEqual(await readdir(input),[]);
+    const receipt=await acceptVideoIntakeCandidate(root,frame(),approved,yes,yes);
+    assert.equal(receipt.request.sha256,approved.sha256);
+    assert.equal(receipt.decoderVerified,false);
+    assert.equal(receipt.publicationEnabled,false);
+    assert.deepEqual(await readFile(join(input,'source.mp4')),mp4);
+  }finally{await rm(root,{recursive:true,force:true});}
+});
