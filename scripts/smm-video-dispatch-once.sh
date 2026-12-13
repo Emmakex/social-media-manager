@@ -44,7 +44,13 @@ scratch=""
 started=0
 controller=""
 stop_units(){
-  if [[ -n "$controller" ]]; then sudo systemctl stop "$controller" || return 1; fi
+  if [[ -n "$controller" ]]; then
+    local running
+    running="$(sudo systemctl list-units --plain --no-legend --state=active,activating,deactivating "$controller")" || return 1
+    if [[ -n "$running" ]]; then sudo systemctl stop "$controller" || return 1; fi
+    running="$(sudo systemctl list-units --plain --no-legend --state=active,activating,deactivating "$controller")" || return 1
+    [[ -z "$running" ]] || return 1
+  fi
   sudo systemctl stop "$socket" || return 1
   local remaining instances name
   instances="$(sudo systemctl list-units --plain --no-legend --state=active,activating,deactivating 'smm-video-decoder@*.service')" || return 1
