@@ -2,7 +2,7 @@
 // Offline one-shot sequence. Injected exchange and checkpoint are synthetic
 // test seams, not live authorization or durable persistence by themselves.
 import { createHash } from 'node:crypto';
-import { inspectValidatedVideoRangesCandidate } from '../runtime/video-validated-ranges.ts';
+import { inspectValidatedVideoRangesCandidate,verifyValidatedVideoSourceCandidate } from '../runtime/video-validated-ranges.ts';
 import { prepareVideoInitializeCandidate,parseVideoInitialization,prepareVideoFinalizeCandidate,
   classifyVideoAvailability,VIDEO_VERSION,type PartObservation } from './linkedin-rest-video-contract.ts';
 type Plan=Readonly<{owner:string;sha256:string;byteLength:number;expiresAt:number}>;
@@ -42,6 +42,8 @@ export function createVideoUploadSequenceCandidate(root:string,raw:Plan,approved
   return Object.freeze({run:async()=>{
     if(used)deny();used=true;
     try{
+      check();await deps.authorize();check();
+      await verifyValidatedVideoSourceCandidate(root,plan,now,deps.signal);
       const first=await send(initialize,'initialize-started');
       if(first.status!==200)deny();
       const init=parseVideoInitialization(first.body,plan.byteLength,now(),'large-offline');
