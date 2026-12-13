@@ -56,6 +56,12 @@ jobs:
       - name: Validate literal maintenance unit generator (no installation)
         run: python3 -m unittest discover -s test -p 'test_media_maintenance_units.py' -v
       - run: npm test
+      - name: Video gateway deployment tests under restrictive OVH umask
+        run: |
+          set -Eeuo pipefail
+          umask 077
+          node --experimental-strip-types --test test/video-reference-gateway.test.ts test/video-status-gateway.test.ts test/video-intake-gateway.test.ts test/video-intake-executor.test.ts test/chatgpt-video-download.test.ts test/video-intake-socket.test.ts
+          echo VIDEO_GATEWAY_RESTRICTIVE_UMASK_OK
       - name: Media OAuth SDK and public gateway integration
         run: node --experimental-strip-types --test test/media-oauth-sdk.integration.ts test/media-public-mode.integration.ts
       - name: Real HTTPS browser image owner review (isolated)
