@@ -11,14 +11,17 @@ import { buildVideoPostPayload,createVideoIdentityHttpsTransportCandidate,probeU
 import { VIDEO_VERSION } from '../providers/linkedin-rest-video-contract.ts';
 export const draft=Object.freeze({
   title:'Escenora | La última mentira — Episodios 1-5',
-  commentary:'¿Hasta dónde puede llegar una mentira?\n\nPresentamos los cinco primeros episodios de La última mentira, reunidos en un solo vídeo. Una microserie de Escenora que explora la tensión, los secretos y las consecuencias de la verdad.\n\nEste proyecto combina creatividad narrativa, dirección audiovisual e inteligencia artificial para explorar nuevas formas de producción y storytelling digital.\n\nDisfruta de la primera parte completa y cuéntame qué te parece.\n\n#Escenora #LaUltimaMentira #Microseries #InteligenciaArtificial #Storytelling',
+  commentary:"Escenora | Una nueva generación de producción audiovisual\n\nPresentamos los cinco primeros episodios de La última mentira, una microserie original que refleja nuestra capacidad creativa, narrativa y tecnológica.\n\nEn Escenora combinamos creatividad humana, dirección audiovisual e inteligencia artificial para desarrollar producciones profesionales con un alto nivel de exigencia visual, narrativa y técnica.\n\nNuestra capacidad de producción abarca:\n\n🎬 Miniseries, micronovelas y series de ficción.\n🎥 Spots publicitarios y campañas audiovisuales.\n🏢 Vídeos corporativos y contenido de marca.\n📱 Producciones para redes sociales y plataformas digitales.\n🎭 Creación y desarrollo de personajes originales.\n🎙️ Locución, doblaje, diseño sonoro y ambientación musical.\n\nTrabajamos cada producción cuidando los detalles que marcan la diferencia:\n\n• Continuidad visual y narrativa entre escenas.\n• Consistencia facial, física y de vestuario de los personajes.\n• Dirección artística, iluminación y composición cinematográfica.\n• Interpretación, expresividad y sincronización labial.\n• Coherencia de escenarios y ambientación.\n• Guion, montaje y posproducción.\n\nLa inteligencia artificial es parte de nuestra tecnología. La creatividad, la dirección artística y el criterio profesional son el centro de nuestro trabajo.\n\nLa última mentira es una muestra de lo que podemos desarrollar.\n\n¿Tienes una historia que contar, una marca que impulsar o una campaña que producir?\n\nEn Escenora podemos convertirla en una producción audiovisual.\n\nHablemos de tu próximo proyecto.\n\n#Escenora #ProducciónAudiovisual #Publicidad #ProducciónVirtual #InteligenciaArtificial #Storytelling #Creatividad #Miniseries #BrandedContent",
   visibility:'PUBLIC' as const
 });
-type Receipt=Awaited<ReturnType<typeof readCompletedVideoReceipt>>;
+// The pure review hash accepts structural evidence for binding tests. The live
+// controller still obtains the exact original exclusively from its strict reader.
+type Receipt=Readonly<{owner:string;video:string;sha256:string;byteLength:number;parts:number}>;
 const hash=(v:unknown)=>createHash('sha256').update(JSON.stringify(v)).digest('hex');
 function deny():never{throw Error('video post denied');}
 export function videoPostReview(receipt:Receipt,accountId:string,expiresAt:number,now:number){
-  if(!/^linkedin-personal:[a-f0-9]{64}$/.test(accountId)||!Number.isSafeInteger(expiresAt)||expiresAt<=now||expiresAt-now>600000)deny();
+  if(!/^[a-f0-9]{64}$/.test(receipt.sha256)||!Number.isSafeInteger(receipt.byteLength)||receipt.byteLength<16||receipt.byteLength>160*1024*1024||!Number.isSafeInteger(receipt.parts)||receipt.parts<1||receipt.parts>64||
+    !/^linkedin-personal:[a-f0-9]{64}$/.test(accountId)||!Number.isSafeInteger(expiresAt)||expiresAt<=now||expiresAt-now>600000)deny();
   const body=buildVideoPostPayload(receipt.owner,receipt.video,draft.commentary,draft.title);
   return hash(['video-post-original-v1',accountId,receipt.owner,receipt.video,receipt.sha256,receipt.byteLength,receipt.parts,VIDEO_VERSION,expiresAt,body]);
 }
