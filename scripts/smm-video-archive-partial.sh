@@ -10,7 +10,7 @@ full="$1"; total="$2"; prefix="$3"; partial="$4"
 (( partial < total && total <= 160*1024*1024 ))
 sudo -v
 sudo /usr/bin/python3 - "$full" "$total" "$prefix" "$partial" <<'PY'
-import os,sys,stat,hashlib,sqlite3,subprocess,fcntl,json,datetime
+import os,sys,stat,hashlib,sqlite3,subprocess,fcntl,json,re
 from pathlib import Path
 assert os.geteuid()==0
 full,total,prefix,partial=sys.argv[1],int(sys.argv[2]),sys.argv[3],int(sys.argv[4])
@@ -76,7 +76,7 @@ try:
             rows=db.execute('SELECT approval_id,issued_at,expires_at,consumed_at FROM intake_admission WHERE sha256=? AND byte_length=? ORDER BY consumed_at DESC LIMIT 1',(full,total)).fetchall()
             assert len(rows)==1
             approval,issued,expires,consumed=rows[0]
-            assert issued<=consumed<expires
+            assert re.fullmatch(r'[a-f0-9]{64}',approval) and issued<=consumed<expires
         print('VERIFIED_PARTIAL_BYTES='+str(partial),flush=True)
         print('Type ARCHIVE VERIFIED PARTIAL to preserve the fragment and clear only the interrupted slot.',flush=True)
         with open('/dev/tty') as tty:answer=tty.readline().strip()
