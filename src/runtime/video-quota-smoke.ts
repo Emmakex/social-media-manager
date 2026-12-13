@@ -9,12 +9,13 @@ import { openVideoJobJournalCandidate } from './video-job-journal.ts';
 import { planVideoDiscardCandidate,discardVideoRecoveryCandidate } from './video-intake-recovery.ts';
 function require(ok:unknown):asserts ok{if(!ok)throw Error('quota rehearsal rejected');}
 const [root,lock]=process.argv.slice(2);
-require(process.argv.length===4&&process.getuid?.()&&process.getuid()!==65534);
+const uid=process.getuid?.();
+require(process.argv.length===4&&uid&&uid!==65534);
 require(/^\/var\/tmp\/smm-vquota-lab\.[A-Za-z0-9]{8}\/volume$/.test(root));
 require(lock===join(root,'../broker.lock')&&await realpath(root)===root);
 const st=await lstat(root),ls=await lstat(lock);
-require(st.isDirectory()&&st.uid===process.getuid()&&(st.mode&0o7777)===0o700);
-require(ls.isFile()&&ls.uid===process.getuid()&&ls.nlink===1&&(ls.mode&0o7777)===0o600);
+require(st.isDirectory()&&st.uid===uid&&(st.mode&0o7777)===0o700);
+require(ls.isFile()&&ls.uid===uid&&ls.nlink===1&&(ls.mode&0o7777)===0o600);
 const duplicate=spawnSync('/usr/bin/flock',['-n','-E','75',lock,'/usr/bin/true'],{timeout:5000});
 require(duplicate.status===75);
 console.log('VIDEO_QUOTA_CONCURRENT_LOCK_DENIED');
