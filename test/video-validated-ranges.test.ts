@@ -7,6 +7,7 @@ import { join } from 'node:path';
 import { createHash } from 'node:crypto';
 import { openVideoJobJournalCandidate } from '../src/runtime/video-job-journal.ts';
 import { inspectValidatedVideoRangesCandidate } from '../src/runtime/video-validated-ranges.ts';
+import { createVideoUploadSequenceCandidate,videoUploadReviewHashCandidate } from '../src/providers/linkedin-video-upload-sequence.ts';
 const now=()=>2000;
 const partSize=4*1024*1024;
 async function fixture(length:number,validated:boolean,fn:(root:string,identity:{sha256:string;byteLength:number},init:unknown)=>Promise<void>){
@@ -72,5 +73,62 @@ test('reject unvalidated job, wrong digest, recovery marker and source change be
       await chmod(join(root,'input/source.mp4'),0o600);
     },now));
     assert.equal(calls,1);
+  });
+});
+
+test('multipart sequence binds approval, checkpoints each send, finalizes ordered ETags and never posts',async()=>{
+  await fixture(partSize+100,true,async(root,identity,init)=>{
+    const plan={...identity,owner:'urn:li:person:fixture',expiresAt:50000};
+    const approved=videoUploadReviewHashCandidate(plan);
+    const stages:string[]=[],methods:string[]=[];
+    const aggregate=createHash('sha256');let part=0;
+    const seq=createVideoUploadSequenceCandidate(root,plan,approved,{
+      now,authorize:async()=>{},checkpoint:async e=>{stages.push(e.stage);},
+      exchange:async r=>{
+        methods.push(r.method);
+        assert.ok(!r.url.includes('/rest/posts'));
+        if(r.url.endsWith('action=initializeUpload')){
+          assert.equal(stages.at(-1),'initialize-started');
+          return {status:200,redirected:false,body:init};
+        }
+        if(r.method==='PUT'){
+          assert.equal(stages.at(-1),'part-started');
+          assert.ok(Buffer.isBuffer(r.body));
+          aggregate.update(r.body);
+          return {status:200,redirected:false,body:null,etag:'"part-'+part+++'"'};
+        }
+        if(r.url.endsWith('action=finalizeUpload')){
+          assert.equal(stages.at(-1),'finalize-started');
+          assert.equal(aggregate.digest('hex'),identity.sha256);
+          assert.deepEqual(JSON.parse(String(r.body)).finalizeUploadRequest.uploadedPartIds,['part-0','part-1']);
+          return {status:200,redirected:false,body:null};
+        }
+        assert.equal(stages.at(-1),'availability-started');
+        return {status:200,redirected:false,body:{id:'urn:li:video:synthetic',owner:plan.owner,status:'AVAILABLE'}};
+      }
+    });
+    const result=await seq.run();
+    assert.equal(result.state,'available');assert.equal(result.publicationEnabled,false);
+    assert.deepEqual(methods,['POST','PUT','PUT','POST','GET']);
+    assert.deepEqual(stages,['initialize-started','initialized','part-started','part-accepted','part-started','part-accepted','finalize-started','finalized','availability-started','available']);
+    await assert.rejects(seq.run());
+  });
+});
+test('failed or ambiguous part response is never retried, checkpoint rejection prevents network call',async()=>{
+  await fixture(100,true,async(root,identity,init)=>{
+    const plan={...identity,owner:'urn:li:person:fixture',expiresAt:50000};
+    const approved=videoUploadReviewHashCandidate(plan);
+    const stages:string[]=[];let calls=0;
+    const seq=createVideoUploadSequenceCandidate(root,plan,approved,{
+      now,authorize:async()=>{},checkpoint:async e=>{stages.push(e.stage);},
+      exchange:async()=>{if(++calls===1)return {status:200,redirected:false,body:init};throw Error('lost response');}
+    });
+    await assert.rejects(seq.run());await assert.rejects(seq.run());
+    assert.equal(calls,2);assert.deepEqual(stages,['initialize-started','initialized','part-started','stopped']);
+    const blocked=createVideoUploadSequenceCandidate(root,plan,approved,{
+      now,authorize:async()=>{},checkpoint:async()=>{throw Error('disk unavailable');},
+      exchange:async()=>{calls++;throw Error('must not send');}
+    });
+    await assert.rejects(blocked.run());assert.equal(calls,2);
   });
 });
