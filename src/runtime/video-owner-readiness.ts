@@ -14,10 +14,19 @@ function deny():never{throw Error('video receipt rejected');}
 function object(v:unknown):Record<string,unknown>{
   if(!v||typeof v!=='object'||Array.isArray(v))deny();return v as Record<string,unknown>;
 }
-export function parseCompletedVideoReceipt(text:string,owner:string){
+// Future callers must derive the descriptor from trusted validated media,
+// never from a caller-supplied path or provider URN.
+export type ValidatedUploadDescriptor=Readonly<{sha256:string;byteLength:number}>;
+function assertDescriptor(a:ValidatedUploadDescriptor){
+  if(!hex.test(a.sha256)||!Number.isSafeInteger(a.byteLength)||a.byteLength<16||a.byteLength>160*1024*1024)deny();
+}
+export function parseUploadedVideoReceipt(text:string,owner:string,descriptor:ValidatedUploadDescriptor){
+  assertDescriptor(descriptor);
+  const {sha256,byteLength}=descriptor;
   if(!/^urn:li:person:[A-Za-z0-9_-]{1,128}$/.test(owner)||!text.endsWith('\n')||Buffer.byteLength(text)>1024*1024)deny();
   const lines=text.trimEnd().split('\n');
-  if(lines.length!==2*parts+7)deny();
+  const parts=(lines.length-7)/2;
+  if(!Number.isInteger(parts)||parts<1||parts>64||parts>byteLength||parts*4*1024*1024<byteLength)deny();
   let time=0;
   const rows=lines.map(line=>{
     const row=object(JSON.parse(line));
@@ -43,7 +52,14 @@ export function parseCompletedVideoReceipt(text:string,owner:string){
     !['pending','available'].includes(String(last[3].stage))||last.some(r=>r.video!==video))deny();
   return Object.freeze({video,owner,sha256,byteLength,parts});
 }
-export async function readCompletedVideoReceipt(home:string,owner:string){
+export function parseCompletedVideoReceipt(text:string,owner:string){
+  const r=parseUploadedVideoReceipt(text,owner,{sha256,byteLength});
+  if(r.parts!==parts)deny();return r;
+}
+export async function readUploadedVideoReceipt(home:string,owner:string,descriptor:ValidatedUploadDescriptor){
+  assertDescriptor(descriptor);
+  if(!/^urn:li:person:[A-Za-z0-9_-]{1,128}$/.test(owner))deny();
+  const {sha256}=descriptor;
   const root=join(home,'.smm-linkedin-video-attempts'),uid=process.getuid?.(),s=await lstat(root);
   if(uid===undefined||uid===0||resolve(root)!==root||await realpath(root)!==root||!s.isDirectory()||s.uid!==uid||(s.mode&0o7777)!==0o700)deny();
   const key=createHash('sha256').update(JSON.stringify([owner,sha256])).digest('hex');
@@ -55,8 +71,12 @@ export async function readCompletedVideoReceipt(home:string,owner:string){
     while(n<b.length){const r=await f.read(b,n,b.length-n,n);if(!r.bytesRead)deny();n+=r.bytesRead;}
     const after=await f.stat({bigint:true}),named=await lstat(path,{bigint:true});
     for(const x of [after,named])if(x.ino!==before.ino||x.dev!==before.dev||x.mode!==before.mode||x.uid!==before.uid||x.nlink!==before.nlink||x.size!==before.size||x.mtimeNs!==before.mtimeNs||x.ctimeNs!==before.ctimeNs)deny();
-    return parseCompletedVideoReceipt(new TextDecoder('utf-8',{fatal:true}).decode(b),owner);
+    return parseUploadedVideoReceipt(new TextDecoder('utf-8',{fatal:true}).decode(b),owner,descriptor);
   }finally{await f.close();}
+}
+export async function readCompletedVideoReceipt(home:string,owner:string){
+  const r=await readUploadedVideoReceipt(home,owner,{sha256,byteLength});
+  if(r.parts!==parts)deny();return r;
 }
 export async function probeOriginalVideo(){
   const home='/home/ubuntu',vault=join(home,'.smm-linkedin-personal');

@@ -1,7 +1,7 @@
 // Copyright (c) 2026 Eduardo Yauri. All rights reserved.
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { parseCompletedVideoReceipt } from '../src/runtime/video-owner-readiness.ts';
+import { parseCompletedVideoReceipt,parseUploadedVideoReceipt } from '../src/runtime/video-owner-readiness.ts';
 const owner='urn:li:person:fixture',video='urn:li:video:fixture',planHash='a'.repeat(64),partHash='b'.repeat(64);
 const sha256='cfea793ef51a216cc2e18ece0b63c63a5fa7e76acff6616f240fff2df2bb3e08';
 function rows(){
@@ -21,4 +21,16 @@ test('readiness requires one complete exact original receipt and binds owner and
     const altered=rows();Object.assign(altered[index],patch);
     assert.throws(()=>parseCompletedVideoReceipt(encode(altered),owner));
   }
+});
+
+test('generic reader binds trusted descriptor and refuses incomplete or undersized part sequences',()=>{
+  const descriptor={sha256:'c'.repeat(64),byteLength:32};
+  const a=rows();
+  const small=[{...a[0],...descriptor},...a.slice(1,7),...a.slice(-4)];
+  assert.deepEqual(parseUploadedVideoReceipt(encode(small),owner,descriptor),{owner,video,...descriptor,parts:2});
+  assert.throws(()=>parseUploadedVideoReceipt(encode(small),owner,{...descriptor,sha256:'d'.repeat(64)}));
+  assert.throws(()=>parseUploadedVideoReceipt(encode(small),owner,{...descriptor,byteLength:33}));
+  const tooLarge=9*1024*1024;
+  assert.throws(()=>parseUploadedVideoReceipt(encode([{...small[0],byteLength:tooLarge},...small.slice(1)]),owner,{...descriptor,byteLength:tooLarge}));
+  assert.throws(()=>parseCompletedVideoReceipt(encode(small),owner));
 });
