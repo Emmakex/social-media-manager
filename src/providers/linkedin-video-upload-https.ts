@@ -3,7 +3,7 @@
 // proxy, refresh, arbitrary destinations or credential forwarding to upload URLs.
 import { request as httpsRequest } from 'node:https';
 import { prepareVideoInitializeCandidate,parseVideoInitialization,prepareVideoFinalizeCandidate,
-  VIDEO_VERSION,type PartObservation } from './linkedin-rest-video-contract.ts';
+  classifyVideoAvailability,VIDEO_VERSION,type PartObservation } from './linkedin-rest-video-contract.ts';
 type Input=Readonly<{url:string;method:'POST'|'PUT'|'GET';headers:Readonly<Record<string,string>>;body:string|Buffer|null}>;
 type Wire=Readonly<{url:string;method:Input['method'];headers:Readonly<Record<string,string>>;body:Buffer;signal:AbortSignal}>;
 type Raw=Readonly<{status:number;body:Buffer;contentType:string|null;etag:string|null}>;
@@ -148,4 +148,15 @@ export function createVideoIdentityHttpsTransportCandidate(credentials:Readonly<
       return new Response(new Uint8Array(r.body),{status:200,headers:{'content-type':r.contentType??'application/json'}});
     }catch{closed=true;deny();}finally{busy=false;}
   };
+}
+
+// Dedicated read-only probe after completed upload. Never initialize or PUT.
+export async function probeUploadedVideoAvailabilityCandidate(owner:string,video:string,token:string,outer:AbortSignal){
+  if(!/^urn:li:person:[A-Za-z0-9_-]{1,128}$/.test(owner)||!/^urn:li:video:[A-Za-z0-9_-]{1,128}$/.test(video)||
+    !tokenPattern.test(token)||token.length>8192||outer.aborted)deny();
+  const r=await directExchange({url:'https://api.linkedin.com/rest/videos/'+encodeURIComponent(video),method:'GET',
+    headers:{'linkedin-version':VIDEO_VERSION,'x-restli-protocol-version':'2.0.0',accept:'application/json',authorization:'Bearer '+token},
+    body:Buffer.alloc(0),signal:AbortSignal.any([outer,AbortSignal.timeout(15000)])});
+  if(r.status!==200)deny();
+  return classifyVideoAvailability({owner,video,status:r.status,redirected:false,body:json(r)});
 }
