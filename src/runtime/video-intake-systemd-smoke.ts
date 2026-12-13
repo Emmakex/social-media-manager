@@ -14,7 +14,7 @@ function deny():never{throw Error('VIDEO_CROSS_UID_INTAKE_REJECTED');}
 async function run(){
   const lab=process.argv[2],uid=process.getuid?.();
   if(process.argv.length!==3||!uid||uid===65534||
-     !/^\/var\/tmp\/smm-vintake-lab\.[A-Za-z0-9]{8}$/.test(lab)||await realpath(lab)!==lab)deny();
+     !/^\/run\/smm-vintake-lab\.[A-Za-z0-9]{8}$/.test(lab)||await realpath(lab)!==lab)deny();
   const root=join(lab,'state'),authority=join(lab,'authority');
   const st=await lstat(root);
   if(st.uid!==uid||!st.isDirectory()||(st.mode&0o7777)!==0o700||await realpath(root)!==root)deny();
