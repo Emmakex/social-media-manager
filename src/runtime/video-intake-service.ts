@@ -9,6 +9,7 @@ import { openVideoIntakeAdmissionsCandidate } from './video-intake-admissions.ts
 import { acceptInstalledVideoIntakeCandidate } from './video-intake-handler.ts';
 import { inspectVideoIntakeCandidate } from './video-private-intake.ts';
 import { inspectLockedVideoStorageCandidate } from './video-installed-storage.ts';
+import { beginVideoIntakeRecoveryCandidate,videoIntakeRecoveryPendingCandidate } from './video-intake-recovery-marker.ts';
 const root='/var/lib/smm-video-broker';
 const authority='/etc/smm-video-intake';
 function deny():never{throw Error('VIDEO_INTAKE_SERVICE_REJECTED');}
@@ -16,7 +17,7 @@ async function run(){
   const uid=process.getuid?.();
   if(!uid||uid===65534||process.argv.length!==2)deny();
   await inspectLockedVideoStorageCandidate();
-  if((await inspectVideoIntakeCandidate(root)).state!=='empty')deny();
+  if(await videoIntakeRecoveryPendingCandidate(root)||(await inspectVideoIntakeCandidate(root)).state!=='empty')deny();
   // Missing approval denies before opening the ledger or reading socket bytes.
   const grant=await openVideoIntakeApprovalCandidate(authority);
   const ledgerStat=await lstat(root+'/video-intake-admissions.sqlite');
@@ -33,12 +34,14 @@ async function run(){
   const total=setTimeout(abort,Math.max(1,Math.min(120000,grant.expiresAt-Date.now())));
   try{
     const approved=await grant.consume(ledger);
+    const pending=await beginVideoIntakeRecoveryCandidate(root);
     reset();
     fd.on('data',reset);
     fd.once('end',()=>{if(idle)clearTimeout(idle);});
     fd.pipe(input);
     await acceptInstalledVideoIntakeCandidate(input,approved,grant.check,controller.signal);
     if(controller.signal.aborted)deny();
+    await pending.finishAfterQueued();
     await new Promise<void>((ok,fail)=>process.stdout.write(JSON.stringify({
       version:1,state:'queued',decoderVerified:false,publicationEnabled:false
     }),e=>e?fail(e):ok()));
