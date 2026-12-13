@@ -1,0 +1,44 @@
+// Copyright (c) 2026 Eduardo Yauri. All rights reserved.
+// Review-only composition. Not mounted by public-connection; no MCP tools or provider submission.
+import { join } from 'node:path';
+import { OwnerVideoReviewService } from './owner-video-review.ts';
+import { OwnerVideoWeb } from '../runtime/owner-video-web.ts';
+import { OwnerVideoPreviewCandidate } from '../runtime/owner-video-preview-candidate.ts';
+import { requestInstalledVideoPreviewCandidate } from '../runtime/video-preview-transport-candidate.ts';
+import { readUploadedVideoReceipt } from '../runtime/video-owner-readiness.ts';
+import { readOwnerEnrollment } from '../providers/linkedin-enrollment-reader.ts';
+import { scopedOwnerSession,type OwnerSessions } from '../runtime/owner-session.ts';
+import { VideoDraftStore,type VideoDraftPort } from '../storage/video-draft-storage.ts';
+import { VideoReviewLedger,type VideoReviewPort } from '../storage/video-review-ledger.ts';
+type Descriptor=Readonly<{sha256:string;byteLength:number}>;
+type Identity=Readonly<{accountId:string;owner:string}>;
+type Receipt=Readonly<Descriptor & {owner:string;video:string;parts:number}>;
+type Read=(d:Descriptor,first:number,last:number,signal:AbortSignal)=>Promise<Buffer>;
+type Dependencies=Readonly<{sessions:OwnerSessions;draftPort:VideoDraftPort;reviewPort:VideoReviewPort;
+  resolveIdentity:()=>Promise<Identity>;readUploadedReceipt:(owner:string,d:Descriptor)=>Promise<Receipt>;
+  readRange:Read;now?:()=>number}>;
+export function createOwnerVideoReviewComposition(d:Dependencies){
+  const sessions=scopedOwnerSession(d.sessions,'video-review');
+  const drafts=new VideoDraftStore(d.draftPort,d.now),reviews=new VideoReviewLedger(d.reviewPort);
+  const service=new OwnerVideoReviewService({sessions,now:d.now,
+    readPlan:(w,id,p)=>drafts.read(w,id,p),resolveIdentity:d.resolveIdentity,readUploadedReceipt:d.readUploadedReceipt,
+    recordReview:e=>reviews.record(e)});
+  const preview=new OwnerVideoPreviewCandidate(service,d.readRange);
+  const web=new OwnerVideoWeb(sessions,service,preview);
+  // Expose only browser handler, not creation, upload, readRange or execution.
+  return Object.freeze({handle:web.handle.bind(web),publicationEnabled:false as const});
+}
+// Fixed production adapters. Enrollment is local and checked on each snapshot;
+// this does not prove live provider availability and grants no execution.
+export function createInstalledOwnerVideoReviewComposition(d:Readonly<{sessions:OwnerSessions;draftPort:VideoDraftPort;
+  reviewPort:VideoReviewPort;resolveAccount:()=>Promise<string>}>){
+  const home='/home/ubuntu',vault=join(home,'.smm-linkedin-personal');
+  return createOwnerVideoReviewComposition({...d,
+    resolveIdentity:async()=>{
+      const e=await readOwnerEnrollment(vault);
+      if(e.accountId!==await d.resolveAccount())throw Error('video account binding changed');
+      return Object.freeze({accountId:e.accountId,owner:'urn:li:person:'+e.subject});
+    },
+    readUploadedReceipt:(owner,descriptor)=>readUploadedVideoReceipt(home,owner,descriptor),
+    readRange:requestInstalledVideoPreviewCandidate});
+}

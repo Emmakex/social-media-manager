@@ -1,0 +1,7 @@
+# Review-only video gateway composition
+
+OVH activation evidence (operator transcript, 2026-12-13): installed b58e7ffc6db8056ff2af83e54d7a2a9d1e010dcd matched source; VIDEO_PREVIEW_SOCKET_ACL_OK, VIDEO_PREVIEW_OTHER_UID_DENIED, VIDEO_PREVIEW_INVALID_REQUEST_DENIED, VIDEO_PREVIEW_SERVICE_UNAVAILABLE (expected rejection), VIDEO_PREVIEW_SOCKET_ACTIVE_ENABLED, NO_GATEWAY_CHANGE, NO_REAL_VIDEO_TRANSFER, NO_PUBLICATION. Cross-UID lab a90f3417648b3d60cdcfd5a571288a07abfbdce7 passed all markers, CI 49142037159 success.
+
+Adds dedicated immutable video draft collection with required TTL and exact plan/hash validation. Review evidence remains separate and append-only. Composition binds shared action-scoped owner session, draft reader, locally enrolled account (checked against existing account binding), trusted upload journal receipt, installed private socket and review ledger. No direct broker filesystem access by gateway. Exposes only review web handler; no creation or publishing MCP tools, no execution authority. No provider requests.
+
+Still unmounted: dedicated Mongo collection/user provisioning and authority verification, explicit gateway activation configuration, trusted creation/validation/upload flow, real browser MP4 test, execution grant/durable single-submission and release remain required. Synthetic composition test is not certification of actual playback. Never republish original Escenora as a smoke test.
