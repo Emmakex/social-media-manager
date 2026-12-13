@@ -75,6 +75,11 @@ cleanup(){
 trap cleanup EXIT
 [[ -z "$(sudo find "$state/input" -mindepth 1 -maxdepth 1 -print -quit)" ]]
 [[ -z "$(sudo find "$authority" -mindepth 1 -maxdepth 1 -print -quit)" ]]
+sudo -u "$account" -- /usr/bin/flock -n -E 75 "$lock" /usr/bin/node --experimental-strip-types --input-type=module - <<'JS'
+import {inspectLockedVideoStorageCandidate} from '/opt/smm-video-intake/src/runtime/video-installed-storage.ts';
+await inspectLockedVideoStorageCandidate();
+console.log('VIDEO_RECEIVE_STORAGE_GUARD_OK');
+JS
 sudo -u "$account" -- /usr/bin/flock -n -E 75 "$lock" /usr/bin/python3 - "$state" <<'PY'
 import sqlite3,sys
 from pathlib import Path
@@ -100,12 +105,6 @@ sudo install -m 0500 "$scratch/expire.sh" "$provision/expire.sh"
 # No authority can exist before approval.expected is written. The helper is
 # installed before any socket or policy change.
 helper=1
-sudo systemctl start smm-video-intake.socket
-[[ "$(systemctl is-active smm-video-intake.socket)" == active ]]
-[[ "$(systemctl is-enabled smm-video-intake.socket || true)" == disabled ]]
-[[ "$(stat -c '%u:%a:%F' /run/smm-video-intake.sock)" == "$(id -u):600:socket" ]]
-[[ "$(sudo sha256sum "$state/video-jobs.sqlite" "$state/video-intake-admissions.sqlite")" == "$db_before" ]]
-[[ "$(systemctl --user show "$svc" -p MainPID --value)" == "$pid" ]]
 echo "VIDEO_RECEIVE_APPROVED_BYTES=$bytes"
 echo "VIDEO_RECEIVE_APPROVED_SHA256=$digest"
 echo "VIDEO_RECEIVE_APPROVED_HOST=$host"
@@ -124,6 +123,12 @@ sudo install -m 0400 "$scratch/approval.expected" "$provision/approval.expected"
 timer="smm-video-receive-expire-$(date +%s)-$$"
 sudo systemd-run --quiet --on-active=125s --timer-property=AccuracySec=1s --unit="$timer" /usr/bin/bash "$provision/expire.sh"
 sudo systemctl is-active --quiet "$timer.timer"
+sudo systemctl start smm-video-intake.socket
+[[ "$(systemctl is-active smm-video-intake.socket)" == active ]]
+[[ "$(systemctl is-enabled smm-video-intake.socket || true)" == disabled ]]
+[[ "$(stat -c '%u:%a:%F' /run/smm-video-intake.sock)" == "$(id -u):600:socket" ]]
+[[ "$(sudo sha256sum "$state/video-jobs.sqlite" "$state/video-intake-admissions.sqlite")" == "$db_before" ]]
+[[ "$(systemctl --user show "$svc" -p MainPID --value)" == "$pid" ]]
 # Exclusive no-follow writes; never replace an existing authorization.
 create_exact(){
   local source="$1" target="$2" mode="$3"
