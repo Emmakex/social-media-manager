@@ -18,7 +18,7 @@ lock=/var/lib/smm-video-capacity/locks/broker.lock
 socket=smm-video-decoder.socket
 svc=smm-public-connection.service
 decoder_rev=76b1b8dc7bd5658eddbfdcefd4509ae11a922091
-worker_rev=e1743135d515e4435d5ec2bccee676bb1754d23c
+worker_rev=9e21635468dfa762b369f951fc327d7d3ef9b43f
 sudo -v
 [[ "$(systemctl --user is-active "$svc")" == active ]]
 gateway_base="$(systemctl --user show "$svc" -p WorkingDirectory --value)"
