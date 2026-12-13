@@ -1,7 +1,7 @@
 // Copyright (c) 2026 Eduardo Yauri. All rights reserved.
 // Fixed-path production intake worker. Receive-only; no provider credentials,
 // external network, decoder dispatch or publication. Installed disabled.
-import { createReadStream } from 'node:fs';
+import { createVideoSocketInputCandidate } from './video-socket-input.ts';
 import { lstat } from 'node:fs/promises';
 import { PassThrough } from 'node:stream';
 import { openVideoIntakeApprovalCandidate } from './video-intake-approval.ts';
@@ -25,7 +25,8 @@ async function run(){
   const ledger=await openVideoIntakeAdmissionsCandidate(root);
   const controller=new AbortController();
   const input=new PassThrough({highWaterMark:64*1024});
-  const fd=createReadStream('',{fd:0,autoClose:false,highWaterMark:64*1024});
+  const adapter=createVideoSocketInputCandidate(controller.signal);
+  const fd=adapter.input;
   input.on('error',()=>{});
   let reason='unspecified',received=0;
   const started=performance.now();
@@ -50,7 +51,8 @@ async function run(){
   }catch(e){
     // Diagnostic only; count includes the small canonical frame header.
     console.error('VIDEO_INTAKE_FAILURE reason='+reason+' framedBytes='+received+
-      ' elapsedMs='+Math.round(performance.now()-started));
+      ' elapsedMs='+Math.round(performance.now()-started)+
+      ' readCode='+adapter.diagnostics().failureCode+' transientReads='+adapter.diagnostics().transientReads);
     throw e;
   }finally{clearTimeout(total);if(idle)clearTimeout(idle);fd.unpipe(input);input.destroy();fd.destroy();ledger.close();}
 }
