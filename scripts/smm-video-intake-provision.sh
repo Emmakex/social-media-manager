@@ -75,6 +75,7 @@ changed=1
 sudo install -d -m 0755 "$base" "$authority"
 for p in src/runtime/video-intake-service.ts src/runtime/video-intake-stage-probe.ts \
   src/runtime/video-intake-approval.ts src/runtime/video-intake-admissions.ts \
+  src/runtime/video-intake-recovery-marker.ts \
   src/runtime/video-intake-handler.ts src/runtime/video-intake-frame.ts \
   src/runtime/video-private-intake.ts src/runtime/video-installed-storage.ts \
   src/runtime/video-job-journal.ts src/runtime/video-worker-contract.ts \
