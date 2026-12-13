@@ -10,7 +10,7 @@ stage=operator-identity
 [[ "$(id -un)" == ubuntu && "$(hostname -s)" == kairoseth-devops-01 && ( "$#" == 0 || ( "$#" == 1 && "$1" == preflight-only ) ) ]]
 stage=checkout
 repo="$(git rev-parse --show-toplevel)"
-old=9fcfe1a11d1d89feeeba820134f79d5d7d52d512
+old=ad677648dd5ba6b9dd3b4c1b97978980812fbbd0
 new=e1743135d515e4435d5ec2bccee676bb1754d23c
 status_rev=549c1793d2ab106044066c6beceb9449c478c1d0
 svc=smm-public-connection.service
@@ -125,8 +125,8 @@ git -C "$repo" diff --quiet "$old" "$new" -- package.json package-lock.json
 # Exact reviewed source manifest for the two pinned revisions, no wildcard additions.
 stage=source-diff
 expected_source_diff="$(cat <<'SOURCE_DIFF'
-M	src/providers/chatgpt-video-download.ts
 A	src/runtime/video-dispatch-once.ts
+M	src/providers/chatgpt-video-download.ts
 M	src/runtime/video-intake-frame.ts
 M	src/runtime/video-intake-handler.ts
 M	src/runtime/video-intake-service.ts
@@ -218,7 +218,7 @@ else
 fi
 ROLLBACK
 bash -n "$state/rollback.sh"
-unit="smm-video-diagnostics-rollback-$(date +%s)-$"
+unit="smm-video-diagnostics-rollback-$(date +%s)-$$"
 armed=0
 changed=0
 cleanup(){
