@@ -98,7 +98,7 @@ for p in smm-video-decoder.socket smm-video-decoder@.service; do
 done
 echo VIDEO_E2E_PRODUCTION_BASELINE_VERIFIED
 stage=allocate-lab
-scratch="$(mktemp -d)"
+scratch="$(mktemp -d /var/tmp/smm-ve2e-scratch.XXXXXXXX)"
 lab="$(sudo mktemp -d /var/tmp/smm-ve2e-lab.XXXXXXXX)"
 [[ "$lab" =~ ^/var/tmp/smm-ve2e-lab\.[A-Za-z0-9]{8}$ ]]
 sudo chmod 0711 "$lab"
