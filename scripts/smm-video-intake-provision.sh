@@ -104,6 +104,8 @@ done
 # Probe uses exactly the worker restrictions, replacing the socket stdio and
 # entrypoint only. It never writes media or creates approvals.
 sed -e 's|video-intake-service.ts$|video-intake-stage-probe.ts|' \
+  -e 's/^Type=exec$/Type=oneshot\nRemainAfterExit=yes/' \
+  -e 's/^RuntimeMaxSec=125s$/TimeoutStartSec=30s/' \
   -e 's/^StandardInput=socket$/StandardInput=null/' \
   -e 's/^StandardOutput=socket$/StandardOutput=journal/' \
   "$scratch/$unit" > "$scratch/$probe"
@@ -113,12 +115,8 @@ probe_created=1
 sudo systemctl daemon-reload
 stage=namespace-probe
 sudo systemctl start "$probe"
-# Type=exec start is not completion; wait for the bounded read-only probe.
-for i in $(seq 1 30); do
-  active="$(systemctl show "$probe" -p ActiveState --value)"
-  [[ "$active" != active && "$active" != activating && "$active" != deactivating ]] && break
-  sleep 1
-done
+# The probe is Type=oneshot with a bounded start and retained exit state.
+[[ "$(systemctl show "$probe" -p SubState --value)" == exited ]]
 [[ "$(systemctl show "$probe" -p Result --value)" == success ]]
 [[ "$(systemctl show "$probe" -p ExecMainStatus --value)" == 0 ]]
 sudo journalctl -u "$probe" -b --no-pager -o cat | grep -Fx VIDEO_INTAKE_WRITER_NAMESPACE_OK
