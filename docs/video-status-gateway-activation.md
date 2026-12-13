@@ -61,3 +61,13 @@ NO_PUBLICATION
 ```
 
 This confirms the candidate process started and passed local checks, with the independent rollback timer armed at the time of the report. The ChatGPT connector still advertises its previous eleven tools in this session; the new status tool has not yet been invoked with the real connected identity. Refresh tool discovery and validate authenticated status and continued availability of the prior tools before stopping the rollback timer. If the timer has already fired, do not claim the new mode remains active; inspect current state first. No merge, ingestion, provider upload or publication occurred.
+
+## Authenticated MCP acceptance — 2026-12-13
+
+After the operator refreshed the connected Social Media Manager tool discovery, the session advertised exactly twelve tools: the previous eleven names (four text, six image and the existing video reference diagnostic) plus social_get_video_status. The actual connected invocation of social_get_video_status with an empty object returned:
+
+```json
+{"state":"idle","ingestionEnabled":false,"publicationEnabled":false}
+```
+
+This confirms the authenticated status read through the production gateway and private status socket. Discovery continuity of the previous eleven tools is confirmed; no additional invocation of the image, text or video reference operations was performed during this acceptance check. No real video was downloaded, uploaded or published. The operator must now verify the exact active candidate and stop the specific independent rollback timer to retain the deployment; timer cancellation has not yet been observed. Durable video intake, recovery and LinkedIn upload/publication remain separate work.
