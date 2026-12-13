@@ -15,3 +15,21 @@ test('diagnostic upgrade scripts pin source and leave receive authority closed',
     assert.ok(!s.includes('systemctl enable smm-video-intake.socket'));
   }
 });
+
+test('gateway diagnostics upgrade checks exact live intake revision, sorted manifest and PID-specific rollback name',()=>{
+  const s=readFileSync(new URL('../scripts/smm-video-diagnostics-gateway-upgrade.sh',import.meta.url),'utf8');
+  assert.match(s,/^old=ad677648dd5ba6b9dd3b4c1b97978980812fbbd0$/m);
+  assert.match(s,/^new=e1743135d515e4435d5ec2bccee676bb1754d23c$/m);
+  const manifest=s.match(/<<'SOURCE_DIFF'\n([\s\S]*?)\nSOURCE_DIFF/)?.[1].split('\n');
+  assert.deepEqual(manifest,[
+    'A\tsrc/runtime/video-dispatch-once.ts',
+    'M\tsrc/providers/chatgpt-video-download.ts',
+    'M\tsrc/runtime/video-intake-frame.ts',
+    'M\tsrc/runtime/video-intake-handler.ts',
+    'M\tsrc/runtime/video-intake-service.ts',
+    'M\tsrc/runtime/video-intake-socket.ts',
+    'M\tsrc/service/video-intake-executor.ts'
+  ]);
+  assert.ok(s.includes('unit="smm-video-diagnostics-rollback-$(date +%s)-$$"'));
+  assert.ok(s.includes('[[ "${argv[5]}" == --multimedia-video-intake ]]'));
+});
