@@ -71,3 +71,7 @@ After the operator refreshed the connected Social Media Manager tool discovery, 
 ```
 
 This confirms the authenticated status read through the production gateway and private status socket. Discovery continuity of the previous eleven tools is confirmed; no additional invocation of the image, text or video reference operations was performed during this acceptance check. No real video was downloaded, uploaded or published. The operator must now verify the exact active candidate and stop the specific independent rollback timer to retain the deployment; timer cancellation has not yet been observed. Durable video intake, recovery and LinkedIn upload/publication remain separate work.
+
+## Permanent activation confirmed — 2026-12-13
+
+Operator verified the active gateway working directory, exact deployed revision 9fcfe1a11d1d89feeeba820134f79d5d7d52d512 and --multimedia-video-status mode, stopped the exact activation rollback timer, verified it inactive and verified the permanent local status socket active. Reported markers: VIDEO_STATUS_MCP_PERMANENT_ACTIVE, VIDEO_STATUS_ROLLBACK_CANCELLED, NO_NEW_OAUTH_SCOPES, NO_PUBLICATION. A subsequent real connected social_get_video_status call again returned {"state":"idle","ingestionEnabled":false,"publicationEnabled":false}. The status deployment is retained; no reboot test has been performed. No media intake, provider upload, publication or merge. Next development gate: safe private intake, exclusive storage ownership, durable lifecycle/recovery and end-to-end synthetic transfer before a real MP4 is retrieved.
