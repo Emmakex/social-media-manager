@@ -67,3 +67,38 @@ test('exact deployed module closure loads without credentials or network',()=>{
     assert.match(r.stdout,/VIDEO_OWNER_MODULE_CLOSURE_OK/);
   }finally{rmSync(root,{recursive:true,force:true});}
 });
+
+test('operator approval survives a real controlling terminal and foreground timeout',{skip:process.platform!=='linux'},()=>{
+  const script=readFileSync(fileURLToPath(new URL('../scripts/smm-video-owner-upload-once.sh',import.meta.url)),'utf8');
+  assert.match(script,/\/usr\/bin\/timeout --foreground --signal=TERM --kill-after=5s 930s/);
+  const py=String.raw`
+import os,pty,select,shlex,signal,sys,time
+node=sys.argv[1]
+js="import {createInterface} from 'node:readline/promises'; console.log('REVIEW_FIXTURE'); const r=createInterface({input:process.stdin,output:process.stdout}); const answer=await r.question('APPROVAL_FIXTURE: '); r.close(); if(answer!=='APPROVE FIXTURE')process.exit(9); console.log('APPROVAL_READ_OK');"
+pid,fd=pty.fork()
+if pid==0:
+    command=shlex.join(['/usr/bin/timeout','--foreground','--signal=TERM','--kill-after=1s','4s',node,'--input-type=module','-e',js])
+    os.execl('/bin/bash','bash','-c',command+'; rc=$?; echo FINISHED:$rc; exit "$rc"')
+out=b''; sent=False
+try:
+    end=time.monotonic()+7
+    while time.monotonic()<end:
+        if not select.select([fd],[],[],.1)[0]:continue
+        try:b=os.read(fd,4096)
+        except OSError:break
+        if not b:break
+        out+=b
+        if b'APPROVAL_FIXTURE:' in out and not sent:
+            os.write(fd,b'APPROVE FIXTURE\n');sent=True
+        if b'FINISHED:' in out:break
+    assert sent and b'APPROVAL_READ_OK' in out and b'FINISHED:0' in out,repr(out)
+    print('VIDEO_OWNER_PTY_APPROVAL_OK')
+finally:
+    try:os.kill(pid,signal.SIGKILL)
+    except ProcessLookupError:pass
+    os.waitpid(pid,0);os.close(fd)
+`;
+  const r=spawnSync('python3',['-I','-B','-c',py,process.execPath],{encoding:'utf8',timeout:12000});
+  assert.equal(r.status,0,r.stderr);
+  assert.match(r.stdout,/VIDEO_OWNER_PTY_APPROVAL_OK/);
+});
