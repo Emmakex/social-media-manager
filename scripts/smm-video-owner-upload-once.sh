@@ -83,7 +83,7 @@ sudo /usr/bin/flock -n -E 75 "$lock" /usr/bin/bash -c '
   set -Eeuo pipefail
   lab="$1"; sha="$2"; bytes="$3"; mode="$4"; node="$5"
   /usr/bin/python3 -I -B "$lab/handoff.py" "$lab" "$sha" "$bytes"
-  /usr/sbin/runuser -u ubuntu -- /usr/bin/env -i HOME=/home/ubuntu PATH=/usr/bin:/bin LANG=C LC_ALL=C \
+  /usr/sbin/runuser --pty -u ubuntu -- /usr/bin/env -i HOME=/home/ubuntu PATH=/usr/bin:/bin LANG=C LC_ALL=C \
     /usr/bin/timeout --foreground --signal=TERM --kill-after=5s 930s \
     "$node" --experimental-strip-types "$lab/app/src/runtime/video-owner-upload-cli.ts" "$mode" "$lab/source"
 ' smm-video-owner "$lab" "$sha" "$bytes" "$mode" "$node"
