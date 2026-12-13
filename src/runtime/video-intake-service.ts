@@ -45,7 +45,7 @@ async function run(){
     await acceptInstalledVideoIntakeCandidate(input,approved,grant.check,controller.signal);
     if(controller.signal.aborted)deny();
     await pending.finishAfterQueued();
-    console.info('VIDEO_INTAKE_QUEUED framedBytes='+received+' transientReads='+adapter.diagnostics().transientReads);
+    console.error('VIDEO_INTAKE_QUEUED framedBytes='+received+' transientReads='+adapter.diagnostics().transientReads);
     await new Promise<void>((ok,fail)=>process.stdout.write(JSON.stringify({
       version:1,state:'queued',decoderVerified:false,publicationEnabled:false
     }),e=>e?fail(e):ok()));
