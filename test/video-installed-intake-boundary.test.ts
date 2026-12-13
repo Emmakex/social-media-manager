@@ -63,3 +63,15 @@ test('framed broker handler binds independently approved digest and retains orig
     assert.deepEqual(await readFile(join(input,'source.mp4')),mp4);
   }finally{await rm(root,{recursive:true,force:true});}
 });
+
+test('stacked systemd mounts require descriptor-selected identity and safe effective options',()=>{
+  const hidden=mount.replace('71 32','70 32').replace('rw,nosuid','ro,nosuid');
+  const stack=hidden+mount;
+  assert.deepEqual(parseInstalledVideoMountCandidate(stack,'71'),{id:'71',device:'7:4',source:'/dev/loop4'});
+  assert.deepEqual(parseInstalledVideoMountCandidate(mount+hidden,'71'),{id:'71',device:'7:4',source:'/dev/loop4'});
+  for(const [raw,id] of [[stack,'70'],[stack,'99'],[mount+mount,'71'],
+    [hidden.replaceAll('7:4','7:5').replaceAll('loop4','loop5')+mount,'71'],
+    [hidden.replace(' / /var',' /other /var')+mount,'71'],
+    [hidden+mount.replace('noexec,',''),'71']])
+    assert.throws(()=>parseInstalledVideoMountCandidate(raw,id));
+});
