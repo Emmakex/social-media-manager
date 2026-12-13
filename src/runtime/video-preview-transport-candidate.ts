@@ -5,7 +5,9 @@
 import { type Readable } from 'node:stream';
 import { createConnection,type Socket } from 'node:net';
 import { lstat,realpath } from 'node:fs/promises';
-import { createReadStream } from 'node:fs';
+import { write } from 'node:fs';
+import { setTimeout as delay } from 'node:timers/promises';
+import { createVideoSocketInputCandidate } from './video-socket-input.ts';
 import { createVideoPreviewRequest,encodeVideoPreviewRequest,decodeVideoPreviewRequest,encodeVideoPreviewReply,decodeVideoPreviewReply,
   VIDEO_PREVIEW_REQUEST_MAX,VIDEO_PREVIEW_REPLY_PREFIX,VIDEO_PREVIEW_TIMEOUT } from './video-preview-contract.ts';
 import { readValidatedVideoPreviewRangeCandidate } from './video-validated-ranges.ts';
@@ -67,8 +69,33 @@ export async function requestInstalledVideoPreviewCandidate(d:Descriptor,first:n
 // No standalone invocation, socket provisioning or live gateway registration.
 export async function serveInstalledVideoPreviewStdioCandidate(signal:AbortSignal){
   const uid=process.getuid?.();if(!uid||uid===65534)deny();
-  const reply=await serveVideoPreviewCandidate(createReadStream('',{fd:0,autoClose:false}),
-    (d,first,last,s)=>readValidatedVideoPreviewRangeCandidate('/var/lib/smm-video-broker',d,first,last,Date.now,s),signal);
+  const input=createVideoSocketInputCandidate(signal).input;
+  input.on('error',()=>{});
+  try{
+    const reply=await serveVideoPreviewCandidate(input,
+      (d,first,last,s)=>readValidatedVideoPreviewRangeCandidate('/var/lib/smm-video-broker',d,first,last,Date.now,s),signal);
+    await writePreviewReplyCandidate(reply,signal);
+  }finally{input.destroy();}
+}
+
+// Accepted descriptors may be nonblocking. Bounded partial writes; EAGAIN
+// continues the same local frame, never a new request. No stdout logging.
+type WriteOnce=(b:Buffer,offset:number,length:number)=>Promise<number>;
+const writeStdout:WriteOnce=(b,offset,length)=>new Promise((ok,fail)=>write(1,b,offset,length,null,(e,n)=>e?fail(e):ok(n)));
+export async function writePreviewReplyCandidate(frame:Buffer,signal:AbortSignal,writeOnce:WriteOnce=writeStdout){
+  if(!Buffer.isBuffer(frame)||frame.length<=VIDEO_PREVIEW_REPLY_PREFIX||frame.length>VIDEO_PREVIEW_REPLY_PREFIX+4*1024*1024)deny();
+  let offset=0;
+  while(offset<frame.length){
+    if(signal.aborted)deny();
+    const length=Math.min(64*1024,frame.length-offset);
+    let n:number;
+    try{n=await writeOnce(frame,offset,length);}
+    catch(e){
+      if(!['EAGAIN','EWOULDBLOCK','EINTR'].includes((e as NodeJS.ErrnoException).code??''))deny();
+      await delay(5,undefined,{signal});continue;
+    }
+    if(!Number.isSafeInteger(n)||n<=0||n>length)deny();
+    offset+=n;
+  }
   if(signal.aborted)deny();
-  await new Promise<void>((ok,fail)=>process.stdout.write(reply,e=>e?fail(e):ok()));
 }

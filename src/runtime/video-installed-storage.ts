@@ -9,7 +9,7 @@ const STORAGE='/var/lib/smm-video-capacity';
 const IMAGE=STORAGE+'/input.ext4';
 export const VIDEO_BROKER_LOCK=STORAGE+'/locks/broker.lock';
 function deny():never{throw Error('video storage or lock unavailable');}
-export function parseInstalledVideoMountCandidate(raw:string,visibleId?:string){
+export function parseInstalledVideoMountCandidate(raw:string,visibleId?:string,access:'writer'|'preview'='writer'){
   const matches=raw.split('\n').filter(line=>line.split(' ')[4]===INPUT);
   if(!matches.length||(visibleId===undefined&&matches.length!==1))deny();
   const layers=matches.map(line=>{
@@ -26,13 +26,14 @@ export function parseInstalledVideoMountCandidate(raw:string,visibleId?:string){
   if(selected.length!==1||new Set(layers.map(m=>m.id)).size!==layers.length)deny();
   const m=selected[0];
   if(layers.some(x=>x.device!==m.device||x.source!==m.source))deny();
-  if(!['rw','nodev','nosuid','noexec'].every(x=>m.options.includes(x))||m.options.includes('ro'))deny();
+  const mode=access==='preview'?'ro':'rw';
+  if(![mode,'nodev','nosuid','noexec'].every(x=>m.options.includes(x))||m.options.includes(mode==='ro'?'rw':'ro'))deny();
   return Object.freeze({id:m.id,device:m.device,source:m.source});
 }
 export function verifyVideoCapacityCandidate(blocks:bigint,bsize:bigint){
   if(bsize!==4096n||blocks*bsize>201326592n||blocks*bsize<=178257920n)deny();
 }
-export async function inspectInstalledVideoStorageCandidate(){
+export async function inspectInstalledVideoStorageCandidate(access:'writer'|'preview'='writer'){
   const uid=process.getuid?.();
   if(!uid||uid===65534)deny();
   for(const path of [ROOT,INPUT,STORAGE,STORAGE+'/locks']){
@@ -51,13 +52,13 @@ export async function inspectInstalledVideoStorageCandidate(){
     const fdinfo=await readFile('/proc/self/fdinfo/'+f.fd,'utf8');
     const id=fdinfo.match(/^mnt_id:\s+([1-9]\d*)$/m)?.[1];
     if(!id||stat.uid!==BigInt(uid)||(stat.mode&0o7777n)!==0o700n)deny();
-    const mount=parseInstalledVideoMountCandidate(await readFile('/proc/self/mountinfo','utf8'),id);
+    const mount=parseInstalledVideoMountCandidate(await readFile('/proc/self/mountinfo','utf8'),id,access);
     const sys='/sys/dev/block/'+mount.device+'/loop/backing_file';
     if((await readFile(sys,'utf8')).trim()!==IMAGE)deny();
     const fs=await statfs(INPUT,{bigint:true});
     if(fs.type!==0xef53n)deny();
     verifyVideoCapacityCandidate(fs.blocks,fs.bsize);
-    const end=parseInstalledVideoMountCandidate(await readFile('/proc/self/mountinfo','utf8'),id);
+    const end=parseInstalledVideoMountCandidate(await readFile('/proc/self/mountinfo','utf8'),id,access);
     if(JSON.stringify(end)!==JSON.stringify(mount))deny();
     const named=await lstat(INPUT,{bigint:true});
     if(named.dev!==stat.dev||named.ino!==stat.ino)deny();
@@ -66,11 +67,11 @@ export async function inspectInstalledVideoStorageCandidate(){
 }
 // Diagnostic only. A competing lock denial does not prove this process owns
 // the lock. The trusted systemd/launcher must wrap every writer in flock.
-export async function inspectLockedVideoStorageCandidate(){
-  const a=await inspectInstalledVideoStorageCandidate();
+export async function inspectLockedVideoStorageCandidate(access:'writer'|'preview'='writer'){
+  const a=await inspectInstalledVideoStorageCandidate(access);
   const r=spawnSync('/usr/bin/flock',['-n','-E','75',VIDEO_BROKER_LOCK,'/usr/bin/true'],{timeout:5000});
   if(r.status!==75||r.error)deny();
-  const b=await inspectInstalledVideoStorageCandidate();
+  const b=await inspectInstalledVideoStorageCandidate(access);
   if(JSON.stringify(a)!==JSON.stringify(b))deny();
   return b;
 }

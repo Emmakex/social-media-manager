@@ -1,0 +1,18 @@
+# Candidate only; provision disabled, then certify on OVH.
+[Unit]
+Description=Private SMM video preview socket
+
+[Socket]
+ListenStream=/run/smm-video-preview.sock
+Accept=yes
+SocketUser=ubuntu
+SocketGroup=root
+SocketMode=0600
+RemoveOnStop=yes
+MaxConnections=1
+Backlog=2
+TriggerLimitIntervalSec=30s
+TriggerLimitBurst=120
+
+[Install]
+WantedBy=sockets.target
