@@ -1,7 +1,7 @@
 // Copyright (c) 2026 Eduardo Yauri. All rights reserved.
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtemp,realpath,mkdir,chmod,writeFile,rm,unlink } from 'node:fs/promises';
+import { mkdtemp,realpath,mkdir,chmod,writeFile,rm,unlink,stat } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { createVideoIntakeExecutorCandidate } from '../src/service/video-intake-executor.ts';
@@ -22,6 +22,11 @@ async function fixture(fn:(root:string,authority:string)=>Promise<void>){
     const now=Date.now();
     await writeFile(join(root,'routine-video.json'),JSON.stringify({mode:'owner-confirmed-video-v1',epoch:'a'.repeat(64),host,ingestionEnabled:true}),{mode:0o600});
     await writeFile(join(authority,'video-intake-approval.json'),JSON.stringify({version:1,purpose:'receive-only',approvalId:'b'.repeat(64),sha256:'c'.repeat(64),byteLength:149254193,issuedAt:now,expiresAt:now+120000}),{mode:0o444});
+    // Creation mode is filtered by the caller's umask (OVH uses 077).
+    // Only the synthetic fixture is chmod'ed; production guards stay strict.
+    const approvalFile=join(authority,'video-intake-approval.json');
+    await chmod(approvalFile,0o444);
+    assert.equal((await stat(approvalFile)).mode&0o7777,0o444);
     await fn(root,authority);
   }finally{await rm(root,{recursive:true,force:true});}
 }
@@ -48,16 +53,20 @@ test('owner gateway takes approved size and digest only from independent file',a
 });
 test('revoked independent approval and final OAuth denial do not return success',async()=>{
   await fixture(async(root,authority)=>{
+    let entered=false;
     const run=executor(root,authority,async(_url,_host,_mime,_approved,check)=>{
+      entered=true;
       await unlink(join(authority,'video-intake-approval.json'));
       await check();return receipt;
     });
     await assert.rejects(run(video,async()=>access));
+    assert.equal(entered,true);
   });
   await fixture(async(root,authority)=>{
     let revoked=false;
     const run=executor(root,authority,async()=>{revoked=true;return receipt;});
     await assert.rejects(run(video,async()=>revoked?{...access,scopes:['social:read']}:access));
+    assert.equal(revoked,true);
   });
 });
 test('one active gateway intake and pre-aborted input are rejected',async()=>{
