@@ -9,18 +9,25 @@ const STORAGE='/var/lib/smm-video-capacity';
 const IMAGE=STORAGE+'/input.ext4';
 export const VIDEO_BROKER_LOCK=STORAGE+'/locks/broker.lock';
 function deny():never{throw Error('video storage or lock unavailable');}
-export function parseInstalledVideoMountCandidate(raw:string){
+export function parseInstalledVideoMountCandidate(raw:string,visibleId?:string){
   const matches=raw.split('\n').filter(line=>line.split(' ')[4]===INPUT);
-  if(matches.length!==1)deny();
-  const sections=matches[0].split(' - ');
-  if(sections.length!==2)deny();
-  const left=sections[0].split(' '),right=sections[1].split(' ');
-  const [id,,device,root,target,options]=left;
-  if(!/^[1-9]\d*$/.test(id)||!/^7:\d+$/.test(device)||root!=='/'||target!==INPUT||
-     right.length!==3||right[0]!=='ext4'||!/^\/dev\/loop\d+$/.test(right[1]))deny();
-  const opts=options.split(',');
-  if(!['rw','nodev','nosuid','noexec'].every(x=>opts.includes(x))||opts.includes('ro'))deny();
-  return Object.freeze({id,device,source:right[1]});
+  if(!matches.length||(visibleId===undefined&&matches.length!==1))deny();
+  const layers=matches.map(line=>{
+    const sections=line.split(' - ');
+    if(sections.length!==2)deny();
+    const [id,,device,root,target,options]=sections[0].split(' '),right=sections[1].split(' ');
+    if(!/^[1-9]\d*$/.test(id)||!/^7:\d+$/.test(device)||root!=='/'||target!==INPUT||
+       right.length!==3||right[0]!=='ext4'||!/^\/dev\/loop\d+$/.test(right[1]))deny();
+    return {id,device,source:right[1],options:options.split(',')};
+  });
+  // Systemd may create stacked bind mounts of the same volume. Select only
+  // the mount ID of the actual open directory descriptor, not the last row.
+  const selected=visibleId===undefined?layers:layers.filter(m=>m.id===visibleId);
+  if(selected.length!==1||new Set(layers.map(m=>m.id)).size!==layers.length)deny();
+  const m=selected[0];
+  if(layers.some(x=>x.device!==m.device||x.source!==m.source))deny();
+  if(!['rw','nodev','nosuid','noexec'].every(x=>m.options.includes(x))||m.options.includes('ro'))deny();
+  return Object.freeze({id:m.id,device:m.device,source:m.source});
 }
 export function verifyVideoCapacityCandidate(blocks:bigint,bsize:bigint){
   if(bsize!==4096n||blocks*bsize>201326592n||blocks*bsize<=178257920n)deny();
@@ -38,19 +45,19 @@ export async function inspectInstalledVideoStorageCandidate(){
   const image=await lstat(IMAGE);
   if(!image.isFile()||image.uid!==0||image.nlink!==1||(image.mode&0o7777)!==0o600||
      image.size!==201326592||image.blocks*512<201326592)deny();
-  const mount=parseInstalledVideoMountCandidate(await readFile('/proc/self/mountinfo','utf8'));
-  const sys='/sys/dev/block/'+mount.device+'/loop/backing_file';
-  if((await readFile(sys,'utf8')).trim()!==IMAGE)deny();
   const f=await open(INPUT,C.O_RDONLY|C.O_DIRECTORY|C.O_NOFOLLOW);
   try{
     const stat=await f.stat({bigint:true});
     const fdinfo=await readFile('/proc/self/fdinfo/'+f.fd,'utf8');
     const id=fdinfo.match(/^mnt_id:\s+([1-9]\d*)$/m)?.[1];
-    if(id!==mount.id||stat.uid!==BigInt(uid)||(stat.mode&0o7777n)!==0o700n)deny();
+    if(!id||stat.uid!==BigInt(uid)||(stat.mode&0o7777n)!==0o700n)deny();
+    const mount=parseInstalledVideoMountCandidate(await readFile('/proc/self/mountinfo','utf8'),id);
+    const sys='/sys/dev/block/'+mount.device+'/loop/backing_file';
+    if((await readFile(sys,'utf8')).trim()!==IMAGE)deny();
     const fs=await statfs(INPUT,{bigint:true});
     if(fs.type!==0xef53n)deny();
     verifyVideoCapacityCandidate(fs.blocks,fs.bsize);
-    const end=parseInstalledVideoMountCandidate(await readFile('/proc/self/mountinfo','utf8'));
+    const end=parseInstalledVideoMountCandidate(await readFile('/proc/self/mountinfo','utf8'),id);
     if(JSON.stringify(end)!==JSON.stringify(mount))deny();
     const named=await lstat(INPUT,{bigint:true});
     if(named.dev!==stat.dev||named.ino!==stat.ino)deny();
