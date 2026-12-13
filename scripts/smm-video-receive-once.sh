@@ -11,8 +11,9 @@ digest="$1"; bytes="$2"; host="$3"
 [[ "$host" == oaisdmntprnortheu.blob.core.windows.net || "$host" == oaisdmntprukwest.blob.core.windows.net ]]
 repo="$(git rev-parse --show-toplevel)"
 rev="$(git -C "$repo" rev-parse HEAD)"
-gateway=ad677648dd5ba6b9dd3b4c1b97978980812fbbd0
-worker=549c1793d2ab106044066c6beceb9449c478c1d0
+gateway=e1743135d515e4435d5ec2bccee676bb1754d23c
+worker=e1743135d515e4435d5ec2bccee676bb1754d23c
+status_rev=549c1793d2ab106044066c6beceb9449c478c1d0
 svc=smm-public-connection.service
 account=smm-video-broker
 state=/var/lib/smm-video-broker
@@ -29,8 +30,8 @@ base="$(systemctl --user show "$svc" -p WorkingDirectory --value)"
 systemctl --user show "$svc" -p ExecStart --value | grep -q -- '--multimedia-video-intake'
 pid="$(systemctl --user show "$svc" -p MainPID --value)"
 [[ "$pid" =~ ^[1-9][0-9]*$ ]]
-[[ -z "$(systemctl --user list-units --plain --no-legend --state=active,activating 'smm-video-intake-rollback-*.timer')" ]]
-[[ "$(cat /opt/smm-video-intake/revision)" == "$worker" && "$(cat /opt/smm-video-decoder/status/revision)" == "$worker" ]]
+[[ -z "$(systemctl --user list-units --plain --no-legend --state=active,activating 'smm-video-intake-rollback-*.timer' 'smm-video-diagnostics-rollback-*.timer')" ]]
+[[ "$(cat /opt/smm-video-intake/revision)" == "$worker" && "$(cat /opt/smm-video-decoder/status/revision)" == "$status_rev" ]]
 [[ "$(cat /var/lib/smm-video-capacity/revision)" == 7dad29ddd7864c6c4767f3f6da2e4a3c3740ebf2 ]]
 [[ "$(systemctl is-active smm-video-status.socket)" == active ]]
 [[ "$(systemctl is-active "$(systemd-escape --path --suffix=mount "$state/input")")" == active ]]
