@@ -1,13 +1,14 @@
 // Copyright (c) 2026 Eduardo Yauri. All rights reserved.
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtemp,realpath,mkdir,open,chmod,rm,writeFile,readFile } from 'node:fs/promises';
+import { mkdtemp,realpath,mkdir,open,chmod,rm,writeFile,readFile,readdir } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { createHash } from 'node:crypto';
 import { openVideoJobJournalCandidate } from '../src/runtime/video-job-journal.ts';
 import { inspectValidatedVideoRangesCandidate } from '../src/runtime/video-validated-ranges.ts';
 import { createVideoUploadSequenceCandidate,videoUploadReviewHashCandidate } from '../src/providers/linkedin-video-upload-sequence.ts';
+import { claimVideoUploadAttemptCandidate } from '../src/runtime/video-upload-attempt-journal.ts';
 const now=()=>2000;
 const partSize=4*1024*1024;
 async function fixture(length:number,validated:boolean,fn:(root:string,identity:{sha256:string;byteLength:number},init:unknown)=>Promise<void>){
@@ -130,5 +131,32 @@ test('failed or ambiguous part response is never retried, checkpoint rejection p
       exchange:async()=>{calls++;throw Error('must not send');}
     });
     await assert.rejects(blocked.run());assert.equal(calls,2);
+  });
+});
+
+test('exclusive durable upload claim survives close and rejects replay under a different approval',async()=>{
+  await fixture(100,true,async(root,identity,init)=>{
+    const dir=join(root,'upload-journal');await mkdir(dir,{mode:0o700});
+    const plan={...identity,owner:'urn:li:person:fixture',expiresAt:50000};
+    const planHash=videoUploadReviewHashCandidate(plan);
+    const journal=await claimVideoUploadAttemptCandidate(dir,{...identity,owner:plan.owner,planHash},now);
+    try{
+      const seq=createVideoUploadSequenceCandidate(root,plan,planHash,{
+        now,authorize:async()=>{},checkpoint:journal.checkpoint,
+        exchange:async r=>{
+          if(r.url.endsWith('action=initializeUpload'))return {status:200,redirected:false,body:init};
+          if(r.method==='PUT')return {status:200,redirected:false,body:null,etag:'"part-one"'};
+          if(r.url.endsWith('action=finalizeUpload'))return {status:204,redirected:false,body:null};
+          return {status:200,redirected:false,body:{id:'urn:li:video:synthetic',owner:plan.owner,status:'PROCESSING'}};
+        }
+      });
+      assert.equal((await seq.run()).state,'processing');
+    }finally{await journal.close();}
+    const names=await readdir(dir);assert.equal(names.length,1);
+    const raw=await readFile(join(dir,names[0]),'utf8');
+    assert.ok(!raw.includes('dms-uploads'));
+    const stages=raw.trim().split('\n').map(l=>JSON.parse(l).data.stage);
+    assert.deepEqual(stages,['claimed','initialize-started','initialized','part-started','part-accepted','finalize-started','finalized','availability-started','pending']);
+    await assert.rejects(claimVideoUploadAttemptCandidate(dir,{...identity,owner:plan.owner,planHash:'b'.repeat(64)},now));
   });
 });
