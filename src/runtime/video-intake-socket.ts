@@ -30,7 +30,7 @@ function parseReply(raw:unknown){
 }
 // Use a read-only facade, so the intake handler destroying its input never
 // implicitly closes the accepted socket before its response is written.
-import { Readable } from 'node:stream';
+import { PassThrough } from 'node:stream';
 export async function startVideoIntakeSocketCandidate(socketRoot:string,stateRoot:string,approved:Approved,
   authorize:Check,checkStorage:Check,limits={totalMs:120_000,idleMs:10_000}){
   if(!Number.isSafeInteger(limits.totalMs)||limits.totalMs<1||limits.totalMs>120_000||
@@ -50,7 +50,12 @@ export async function startVideoIntakeSocketCandidate(socketRoot:string,stateRoo
     socket.setTimeout(limits.idleMs,abort);
     socket.once('close',()=>{controller.abort();sockets.delete(socket);});
     // A separate readable facade preserves the half-open write side after EOF.
-    const input=Readable.from((async function*(){for await(const chunk of socket)yield chunk;})(),{objectMode:false});
+    const input=new PassThrough({highWaterMark:64*1024});
+    // A socket async iterator destroys the duplex on read EOF even with
+    // allowHalfOpen. Pipe preserves the response side and backpressure.
+    input.on('error',()=>{});
+    socket.pipe(input);
+    socket.once('error',()=>input.destroy());
     // Cancellation must also wake an iterator waiting for a stalled peer.
     controller.signal.addEventListener('abort',()=>input.destroy(),{once:true});
     task=(async()=>{
@@ -62,7 +67,7 @@ export async function startVideoIntakeSocketCandidate(socketRoot:string,stateRoo
           socket.end(JSON.stringify(reply),ok);
         });
       }catch{socket.destroy();}
-      finally{clearTimeout(timer);socket.setTimeout(0);input.destroy();}
+      finally{clearTimeout(timer);socket.setTimeout(0);socket.unpipe(input);input.destroy();}
     })();
   });
   await new Promise<void>((ok,fail)=>{server.once('error',fail);server.listen(path,()=>{server.off('error',fail);ok();});});
