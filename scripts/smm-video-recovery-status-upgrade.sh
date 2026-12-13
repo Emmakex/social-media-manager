@@ -29,11 +29,21 @@ cleanup(){
   local rc=$?
   trap - EXIT
   if [[ "$rc" != 0 ]]; then printf 'VIDEO_RECOVERY_UPGRADE_FAILED_AT=%s RC=%s\n' "$stage" "$rc" >&2; fi
-  if [[ -n "$scratch" ]]; then rm -rf -- "$scratch"; fi
   if [[ "$changed" == 1 && "$complete" != 1 ]]; then
+    # Keep the maintenance lock if the synthetic marker or any worker state
+    # is uncertain. The intake remains disabled; do not automatically replace
+    # status code while an instance may be executing.
+    if sudo test -e "$marker" || sudo test -L "$marker"; then
+      echo VIDEO_RECOVERY_UPGRADE_REVIEW_REQUIRED >&2
+      exit 1
+    fi
+    if [[ "$(systemctl is-active "$socket" || true)" != active ]]; then
+      echo VIDEO_RECOVERY_STATUS_OFFLINE_REVIEW_REQUIRED >&2
+    fi
     echo VIDEO_RECOVERY_UPGRADE_REVIEW_REQUIRED >&2
     exit 1
   fi
+  if [[ -n "$scratch" ]]; then rm -rf -- "$scratch"; fi
   sudo rmdir "$provision"
   exit "$rc"
 }
