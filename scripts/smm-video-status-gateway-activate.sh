@@ -160,8 +160,11 @@ anonymous(){
     -X POST --data '{"jsonrpc":"2.0","id":1,"method":"tools/list","params":{}}' \
     http://127.0.0.1:18081/mcp
 }
+stage=baseline-metadata
 metadata > "$state/metadata-before.json"
+stage=baseline-anonymous
 [[ "$(anonymous)" == 401 ]]
+stage=baseline-process-continuity
 [[ "$(systemctl --user show "$svc" -p MainPID --value)" == "$pid" ]]
 [[ "/proc/$pid/exe" -ef "$node" && "$(sha256sum "$node" | cut -d' ' -f1)" == "$node_digest" ]]
 mkdir -p "$(dirname "$drop")"
@@ -195,7 +198,7 @@ changed=0
 cleanup(){
   local rc=$?
   trap - EXIT
-  if [[ "$rc" != 0 ]]; then printf 'VIDEO_STATUS_ACTIVATION_EXIT_RC=%s\n' "$rc" >&2; fi
+  if [[ "$rc" != 0 ]]; then printf 'VIDEO_STATUS_ACTIVATION_FAILED_STAGE=%s RC=%s\n' "$stage" "$rc" >&2; fi
   if [[ "$rc" != 0 && "$armed" == 1 ]]; then
     if /usr/bin/bash "$state/rollback.sh" "$state" "$drop"; then
       systemctl --user stop "$unit.timer" || true
@@ -206,35 +209,64 @@ cleanup(){
   exit "$rc"
 }
 trap cleanup EXIT
+stage=arm-rollback
 systemd-run --user --quiet --on-active=15m --timer-property=AccuracySec=1s \
   --unit="$unit" /usr/bin/bash "$state/rollback.sh" "$state" "$drop"
 armed=1
 systemctl --user is-active --quiet "$unit.timer"
 echo VIDEO_STATUS_ROLLBACK_ARMED
 # No overwrite of an existing override.
+stage=install-override
 ( set -o noclobber; cat "$state/expected.conf" > "$drop" )
 changed=1
+stage=reload-unit
 systemctl --user daemon-reload
+stage=effective-working-directory
+[[ "$(systemctl --user show "$svc" -p WorkingDirectory --value)" == "$release" ]]
+stage=restart-gateway
 systemctl --user restart "$svc"
+stage=wait-for-gateway
 ready=0
-for _ in {1..20}; do
-  if systemctl --user is-active --quiet "$svc" && metadata > "$state/metadata-after.json"; then ready=1; break; fi
+deadline=$((SECONDS+90))
+while (( SECONDS < deadline )); do
+  if systemctl --user is-active --quiet "$svc" &&
+     metadata > "$state/metadata-after.json" 2>/dev/null; then
+    ready=1
+    break
+  fi
   sleep 1
 done
-[[ "$ready" == 1 ]]
+if [[ "$ready" != 1 ]]; then
+  systemctl --user show "$svc" -p ActiveState -p SubState -p Result -p ExecMainCode -p ExecMainStatus -p NRestarts
+  # Only known constant startup markers, never raw logs or configuration.
+  journalctl --user -u "$svc" --since '-2 minutes' --no-pager -o cat |
+    grep -oE 'PUBLIC_CONNECTION_START_FAILED|PUBLIC_CONNECTION_LOOPBACK_READY|ERR_MODULE_NOT_FOUND|EADDRINUSE|ECONNREFUSED|ETIMEDOUT|MongoServerSelectionError|status=203/EXEC|status=200/CHDIR' |
+    tail -n 20 || true
+  exit 1
+fi
+echo VIDEO_STATUS_GATEWAY_LISTENER_READY
+stage=compare-metadata
 cmp -s "$state/metadata-before.json" "$state/metadata-after.json"
+stage=anonymous-denial
 [[ "$(anonymous)" == 401 ]]
+stage=effective-release
 [[ "$(systemctl --user show "$svc" -p WorkingDirectory --value)" == "$release" ]]
+stage=verify-new-pid
 newpid="$(systemctl --user show "$svc" -p MainPID --value)"
 [[ "$newpid" =~ ^[1-9][0-9]*$ && "$newpid" != "$pid" ]]
+stage=verify-new-argv
 mapfile -d '' -t after < "/proc/$newpid/cmdline"
 [[ "${#after[@]}" == 6 && "${after[0]}" == "$node" && "${after[1]}" == --experimental-strip-types &&
    "${after[2]}" == "$release/src/runtime/public-connection.ts" && "${after[3]}" == "${argv[3]}" &&
    "${after[4]}" == "${argv[4]}" && "${after[5]}" == --multimedia-video-status ]]
+stage=verify-node-continuity
 [[ "/proc/$newpid/exe" -ef "$node" && "$(sha256sum "$node" | cut -d' ' -f1)" == "$node_digest" ]]
 echo VIDEO_STATUS_PRIVATE_NODE_UNCHANGED
+stage=verify-status-socket
 [[ "$(systemctl is-active smm-video-status.socket)" == active ]]
+stage=verify-decoder-disabled
 [[ "$(systemctl is-active smm-video-decoder.socket || true)" == inactive ]]
+stage=verify-rollback-timer
 systemctl --user is-active --quiet "$unit.timer"
 echo VIDEO_STATUS_GATEWAY_MODE_ACTIVE
 echo VIDEO_STATUS_OAUTH_METADATA_UNCHANGED
