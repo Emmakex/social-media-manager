@@ -23,6 +23,7 @@ export function redactVideoStatus(v:unknown){
   if(!v||typeof v!=='object')deny();
   const o=v as Record<string,unknown>;
   if(o.publicationEnabled!==false)deny();
+  if(o.state==='recovery-required')return 'recovery-required' as const;
   if(o.state==='idle')return 'idle' as const;
   if(o.state==='validated'||o.state==='failed')return o.state;
   if(o.state==='queued'||o.state==='claimed'){
