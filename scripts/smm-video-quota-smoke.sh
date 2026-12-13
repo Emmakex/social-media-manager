@@ -92,7 +92,10 @@ sudo chmod 0600 "$image"
 [[ "$(sudo stat -c '%u:%a:%s' "$image")" == '0:600:201326592' ]]
 blocks="$(sudo stat -c %b "$image")"
 (( blocks * 512 >= 201326592 ))
-sudo mkfs.ext4 -q -F -m 0 -E nodiscard,lazy_itable_init=0,lazy_journal_init=0 "$image"
+# Small fixed-file workload: deterministic geometry instead of host defaults.
+# Keep the 192 MiB backing cap and an 8 MiB ext4 journal.
+sudo mkfs.ext4 -q -F -b 4096 -N 1024 -J size=8 -m 0 \
+  -E nodiscard,lazy_itable_init=0,lazy_journal_init=0 "$image"
 blocks="$(sudo stat -c %b "$image")"
 (( blocks * 512 >= 201326592 ))
 stage=mount-lab
