@@ -1,5 +1,5 @@
 // Copyright (c) 2026 Eduardo Yauri. All rights reserved.
-// Offline one-shot sequence. Injected exchange and checkpoint are synthetic
+// One-shot upload sequence, unmounted. Injected exchange and checkpoint are synthetic
 // test seams, not live authorization or durable persistence by themselves.
 import { createHash } from 'node:crypto';
 import { inspectValidatedVideoRangesCandidate,verifyValidatedVideoSourceCandidate } from '../runtime/video-validated-ranges.ts';
@@ -12,12 +12,24 @@ type Stage='initialize-started'|'initialized'|'part-started'|'part-accepted'|'fi
 type Checkpoint=Readonly<{stage:Stage;planHash:string;index?:number;partHash?:string;video?:string;etag?:string}>;
 const hash=(v:unknown)=>createHash('sha256').update(JSON.stringify(v)).digest('hex');
 function deny():never{throw Error('video upload sequence stopped');}
-export function createVideoUploadSequenceCandidate(root:string,raw:Plan,approvedHash:string,deps:{
+type Part=Readonly<{index:number;firstByte:number;lastByte:number;sha256:string;bytes:Buffer}>;
+type Source=Readonly<{
+  verify:(plan:Plan,now:()=>number,signal?:AbortSignal)=>Promise<unknown>;
+  ranges:(plan:Plan,initialization:unknown,consume:(part:Part)=>Promise<void>,now:()=>number,signal?:AbortSignal)=>Promise<unknown>;
+}>;
+type Dependencies={
   exchange:(request:Request)=>Promise<Reply>;
   checkpoint:(entry:Checkpoint)=>Promise<void>;
   authorize:()=>Promise<void>;
   now?:()=>number;signal?:AbortSignal
-}){
+};
+export function createVideoUploadSequenceCandidate(root:string,raw:Plan,approvedHash:string,deps:Dependencies){
+  return createVideoUploadSequenceFromSourceCandidate({
+    verify:(p,now,signal)=>verifyValidatedVideoSourceCandidate(root,p,now,signal),
+    ranges:(p,init,consume,now,signal)=>inspectValidatedVideoRangesCandidate(root,p,init,consume,now,signal)
+  },raw,approvedHash,deps);
+}
+function createVideoUploadSequenceFromSourceCandidate(source:Source,raw:Plan,approvedHash:string,deps:Dependencies){
   const plan=Object.freeze({...raw}),now=deps.now??Date.now;
   const planHash=hash(['video-upload-only-v1',plan.owner,plan.sha256,plan.byteLength,plan.expiresAt,VIDEO_VERSION]);
   const check=()=>{
@@ -43,7 +55,7 @@ export function createVideoUploadSequenceCandidate(root:string,raw:Plan,approved
     if(used)deny();used=true;
     try{
       check();await deps.authorize();check();
-      await verifyValidatedVideoSourceCandidate(root,plan,now,deps.signal);
+      await source.verify(plan,now,deps.signal);
       const first=await send(initialize,'initialize-started');
       if(first.status!==200)deny();
       const init=parseVideoInitialization(first.body,plan.byteLength,now(),'large-offline');
@@ -52,7 +64,7 @@ export function createVideoUploadSequenceCandidate(root:string,raw:Plan,approved
         uploadInstructions:init.parts})});
       await mark('initialized',{video:init.video});
       const observations:PartObservation[]=[];
-      await inspectValidatedVideoRangesCandidate(root,plan,snapshot,async part=>{
+      await source.ranges(plan,snapshot,async part=>{
         if(part.index!==observations.length||now()>=init.expiresAt)deny();
         const capability=init.parts[part.index];
         if(part.firstByte!==capability.firstByte||part.lastByte!==capability.lastByte)deny();
@@ -79,4 +91,47 @@ export function createVideoUploadSequenceCandidate(root:string,raw:Plan,approved
 }
 export function videoUploadReviewHashCandidate(plan:Plan){
   return hash(['video-upload-only-v1',plan.owner,plan.sha256,plan.byteLength,plan.expiresAt,VIDEO_VERSION]);
+}
+
+// Trusted broker port only. Each range request independently verifies the full
+// original inside the broker. No source path, provider capability or credential
+// crosses the socket. Caller still needs independently approved upload authority,
+// live identity, durable attempt journal and bounded background executor.
+export type VideoUploadRangeReader=(descriptor:Readonly<{sha256:string;byteLength:number}>,first:number,last:number,signal:AbortSignal)=>Promise<Buffer>;
+export function createBrokerVideoUploadSequenceCandidate(read:VideoUploadRangeReader,raw:Plan,approvedHash:string,deps:Dependencies){
+  const source:Source={
+    async verify(p,now,outer){
+      const signal=outer??new AbortController().signal;
+      await deps.authorize();
+      if(signal.aborted||now()>=p.expiresAt)deny();
+      const b=await read(Object.freeze({sha256:p.sha256,byteLength:p.byteLength}),0,15,signal);
+      if(!Buffer.isBuffer(b)||b.length!==16||signal.aborted||now()>=p.expiresAt)deny();
+    },
+    async ranges(p,initialization,consume,now,outer){
+      const init=parseVideoInitialization(initialization,p.byteLength,now(),'large-offline');
+      const descriptor=Object.freeze({sha256:p.sha256,byteLength:p.byteLength});
+      const signal=outer??new AbortController().signal,aggregate=createHash('sha256');
+      let total=0;
+      const check=async()=>{
+        if(signal.aborted||now()>=p.expiresAt||now()>=init.expiresAt)deny();
+        await deps.authorize();
+        if(signal.aborted||now()>=p.expiresAt||now()>=init.expiresAt)deny();
+      };
+      for(const [index,part] of init.parts.entries()){
+        await check();
+        const raw=await read(descriptor,part.firstByte,part.lastByte,signal);
+        if(!Buffer.isBuffer(raw)||raw.length!==part.lastByte-part.firstByte+1)deny();
+        const bytes=Buffer.from(raw);
+        aggregate.update(bytes);total+=bytes.length;
+        await check();
+        await consume(Object.freeze({index,firstByte:part.firstByte,lastByte:part.lastByte,
+          sha256:createHash('sha256').update(bytes).digest('hex'),bytes}));
+        await check();
+      }
+      if(total!==p.byteLength||aggregate.digest('hex')!==p.sha256)deny();
+      await source.verify(p,now,signal);
+      await check();
+    }
+  };
+  return createVideoUploadSequenceFromSourceCandidate(source,raw,approvedHash,deps);
 }

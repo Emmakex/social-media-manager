@@ -7,7 +7,7 @@ import { join } from 'node:path';
 import { createHash } from 'node:crypto';
 import { openVideoJobJournalCandidate } from '../src/runtime/video-job-journal.ts';
 import { inspectValidatedVideoRangesCandidate,readValidatedVideoPreviewRangeCandidate } from '../src/runtime/video-validated-ranges.ts';
-import { createVideoUploadSequenceCandidate,videoUploadReviewHashCandidate } from '../src/providers/linkedin-video-upload-sequence.ts';
+import { createVideoUploadSequenceCandidate,createBrokerVideoUploadSequenceCandidate,videoUploadReviewHashCandidate } from '../src/providers/linkedin-video-upload-sequence.ts';
 import { claimVideoUploadAttemptCandidate } from '../src/runtime/video-upload-attempt-journal.ts';
 import { createVideoUploadHttpsPolicy } from '../src/providers/linkedin-video-upload-https.ts';
 import { prepareVideoInitializeCandidate } from '../src/providers/linkedin-rest-video-contract.ts';
@@ -237,5 +237,56 @@ test('private preview returns only exact bounded bytes from the validated origin
   });
   await fixture(100,false,async(root,identity)=>{
     await assert.rejects(readValidatedVideoPreviewRangeCandidate(root,identity,0,15,now));
+  });
+});
+
+test('broker-backed upload streams exact validated ranges through the existing durable attempt journal, no handoff',async()=>{
+  await fixture(partSize+100,true,async(root,identity,init)=>{
+    const dir=join(root,'upload-journal');await mkdir(dir,{mode:0o700});
+    const plan={...identity,owner:'urn:li:person:fixture',expiresAt:50000},planHash=videoUploadReviewHashCandidate(plan);
+    const journal=await claimVideoUploadAttemptCandidate(dir,{...identity,owner:plan.owner,planHash},now);
+    const ranges:number[][]=[],methods:string[]=[],aggregate=createHash('sha256');let i=0;
+    try{
+      const seq=createBrokerVideoUploadSequenceCandidate(async(d,first,last,s)=>{
+        assert.deepEqual(d,identity);ranges.push([first,last]);return readValidatedVideoPreviewRangeCandidate(root,d,first,last,now,s);
+      },plan,planHash,{now,authorize:async()=>{},checkpoint:journal.checkpoint,
+        exchange:async r=>{
+          methods.push(r.method);assert.ok(!r.url.includes('/rest/posts'));
+          if(r.url.endsWith('action=initializeUpload'))return {status:200,redirected:false,body:init};
+          if(r.method==='PUT'){assert.ok(Buffer.isBuffer(r.body));aggregate.update(r.body);return {status:200,redirected:false,body:null,etag:'part-'+i++};}
+          if(r.url.endsWith('action=finalizeUpload')){assert.equal(aggregate.digest('hex'),identity.sha256);return {status:204,redirected:false,body:null};}
+          return {status:200,redirected:false,body:{id:'urn:li:video:synthetic',owner:plan.owner,status:'AVAILABLE'}};
+        }});
+      assert.equal((await seq.run()).state,'available');await assert.rejects(seq.run());
+      assert.deepEqual(methods,['POST','PUT','PUT','POST','GET']);
+      assert.deepEqual(ranges,[[0,15],[0,partSize-1],[partSize,partSize+99],[0,15]]);
+    }finally{await journal.close();}
+    await assert.rejects(claimVideoUploadAttemptCandidate(dir,{...identity,owner:plan.owner,planHash},now));
+  });
+});
+test('broker upload rejects wrong source, revoked authorization and corrupt aggregate before finalize, without retry',async()=>{
+  await fixture(100,true,async(root,identity,init)=>{
+    const plan={...identity,owner:'urn:li:person:fixture',expiresAt:50000},planHash=videoUploadReviewHashCandidate(plan);
+    for(const mode of ['unavailable','revoked','corrupt']){
+      let calls=0,reads=0,revoked=false;
+      const stages:string[]=[];
+      const seq=createBrokerVideoUploadSequenceCandidate(async(d,first,last,s)=>{
+        reads++;
+        if(mode==='unavailable')throw Error('broker denied');
+        const b=await readValidatedVideoPreviewRangeCandidate(root,d,first,last,now,s);
+        if(mode==='revoked'&&reads===2)revoked=true;
+        if(mode==='corrupt'&&reads===2)b[0]^=1;
+        return b;
+      },plan,planHash,{now,authorize:async()=>{if(revoked)throw Error('revoked');},checkpoint:async e=>{stages.push(e.stage);},
+        exchange:async r=>{
+          calls++;
+          if(r.url.endsWith('action=initializeUpload'))return {status:200,redirected:false,body:init};
+          if(r.method==='PUT')return {status:200,redirected:false,body:null,etag:'part-0'};
+          throw Error('unexpected finalize or post');
+        }});
+      await assert.rejects(seq.run());await assert.rejects(seq.run());
+      assert.equal(calls,mode==='unavailable'?0:mode==='revoked'?1:2);
+      assert.ok(!stages.includes('finalize-started'));assert.equal(stages.at(-1),'stopped');
+    }
   });
 });
