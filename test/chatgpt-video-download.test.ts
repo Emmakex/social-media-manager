@@ -101,3 +101,35 @@ test('digest mismatch and incomplete response never produce successful EOF or qu
     });
   }
 });
+
+test('full-size streamed forward across real Unix socket with bounded synthetic chunks',async()=>{
+  await fixture(async(root,socket)=>{
+    const byteLength=149254193,chunkSize=16384;
+    const block=Buffer.alloc(chunkSize,7),first=Buffer.from(block);
+    first.writeUInt32BE(16);first.write('ftyp',4);
+    async function* fullBody(){
+      yield first;
+      for(let pos=first.length;pos<byteLength;pos+=chunkSize)
+        yield block.subarray(0,Math.min(chunkSize,byteLength-pos));
+    }
+    const hash=createHash('sha256');
+    for await(const b of fullBody())hash.update(b);
+    const identity={sha256:hash.digest('hex'),byteLength};
+    let senderChecks=0,receiverChecks=0;
+    const s=await startVideoIntakeSocketCandidate(socket,root,identity,async()=>{receiverChecks++;},yes);
+    try{
+      const r=await forwardVideoReplyCandidate({status:200,headers:{'content-type':'video/mp4',
+        'content-length':String(byteLength)},body:fullBody(),complete:()=>true},
+        identity,async()=>{senderChecks++;},(a,b,signal)=>sendVideoIntakeSocketCandidate(socket,a,b,signal));
+      assert.equal(r.state,'queued');
+      const j=await openVideoJobJournalCandidate(root,Date.now,true);
+      try{
+        const st=j.status();assert.equal(st.state,'queued');
+        if(st.state!=='queued')throw Error('missing queue');
+        assert.equal(st.byteLength,byteLength);assert.equal(st.sha256,identity.sha256);
+      }finally{j.close();}
+      assert.ok(senderChecks>9000);assert.ok(receiverChecks>2000);
+      assert.deepEqual((await readdir(root)).sort(),['input','socket','video-jobs.sqlite']);
+    }finally{await s.close();}
+  });
+});
