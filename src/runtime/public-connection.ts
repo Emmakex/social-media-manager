@@ -108,7 +108,8 @@ async function body(req:IncomingMessage){
   for await(const part of req){const b=Buffer.from(part);size+=b.length;if(size>maxBody)throw Error('body limit');chunks.push(b);}
   return Buffer.concat(chunks);
 }
-export async function startPublicConnection(dir:string,caPath:string,port=18081,mode:ConnectionMode='status',ownerReview=false,fileProbe=false,videoReferenceProbe=false,videoStatus=false,videoIntake=false,videoReview=false,videoUpload=false){
+export async function startPublicConnection(dir:string,caPath:string,port=18081,mode:ConnectionMode='status',ownerReview=false,fileProbe=false,videoReferenceProbe=false,videoStatus=false,videoIntake=false,videoReview=false,videoUpload=false,videoPublication=false){
+  if(videoPublication&&!videoUpload)throw Error('video publication requires explicit upload mode');
   if(videoUpload&&!videoReview)throw Error('video upload requires explicit review mode');
   if(videoReview&&(!videoIntake||!ownerReview||mode!=='multimedia'))throw Error('video review requires explicit multimedia intake and owner review');
   if(videoIntake&&!videoStatus)throw Error('video intake requires video status');
@@ -144,7 +145,7 @@ export async function startPublicConnection(dir:string,caPath:string,port=18081,
     });
   });
   const policy=new McpResourcePolicy({resource,issuer},{introspect,
-    resolveBinding:async(i,s)=>i===issuer&&s===cfg.subject?{actorId:cfg.actorId,workspaceId:cfg.workspaceId,enabled:true}:null,connectionOnly,draftOnly:!publishing,fileProbe,byteProbe:fileProbe,mediaOnly,retainedMediaCompatibility:compatibility,linkedInDraftOnly:mode==='drafts',linkedInPublication:publishing,integratedMedia,videoReferenceProbe,videoStatus,videoIntake,videoReview,videoUpload});
+    resolveBinding:async(i,s)=>i===issuer&&s===cfg.subject?{actorId:cfg.actorId,workspaceId:cfg.workspaceId,enabled:true}:null,connectionOnly,draftOnly:!publishing,fileProbe,byteProbe:fileProbe,mediaOnly,retainedMediaCompatibility:compatibility,linkedInDraftOnly:mode==='drafts',linkedInPublication:publishing,integratedMedia,videoReferenceProbe,videoStatus,videoIntake,videoReview,videoUpload,videoPublication});
   const forbidden=new Proxy({} as PublicationService,{get(){throw Error('publication service inaccessible');}});
   // Status and draft modes never load provider credentials.
   const draftConfig=!connectionOnly?await readDraftConnectionConfig(dir):undefined;
@@ -208,9 +209,17 @@ export async function startPublicConnection(dir:string,caPath:string,port=18081,
       if(!ownerSessions)throw Error('shared owner session required');
       const config=await readVideoReviewConfig(join(homedir(),'.smm-video-review'));
       videoDb=await connectUnifiedVideoMongo(config.database);
-      videoModule=createInstalledOwnerVideoReviewComposition({...videoDb,sessions:ownerSessions,resolveAccount,uploadEnabled:videoUpload});
+      const readGate=async()=>{
+        const raw=await privateJson(join(dir,'video-publication.json')) as Record<string,unknown>;
+        if(!raw||Object.keys(raw).length!==3||raw.mode!=='video-publication'||typeof raw.epoch!=='string'||!/^[a-f0-9]{64}$/.test(raw.epoch)||
+          typeof raw.createdAfter!=='number'||!Number.isSafeInteger(raw.createdAfter)||raw.createdAfter<1||raw.createdAfter>Date.now())throw Error('video publication disabled');
+        return Object.freeze({epoch:raw.epoch,createdAfter:raw.createdAfter});
+      };
+      const gate=videoPublication?await readGate():undefined;
+      const publicationGate=gate?async()=>{const current=await readGate();if(JSON.stringify(current)!==JSON.stringify(gate))throw Error('video publication gate changed');return current;}:undefined;
+      videoModule=createInstalledOwnerVideoReviewComposition({...videoDb,sessions:ownerSessions,resolveAccount,uploadEnabled:videoUpload,publicationGate});
     }
-    inner=await startOAuthHttpLab(forbidden,policy,{connectionOnly,draftOnly:!publishing,fileProbe,byteProbe,linkedInDrafts,linkedInExecution:execution,mediaIngestion:mediaRuntime,integratedMedia:imageModule,videoReferenceProbe,videoStatus:videoStatus?requestInstalledVideoStatusCandidate:undefined,videoIntake:videoIntake?createVideoIntakeExecutorCandidate(dir):undefined,videoDraft:videoModule?.createDraft,videoUpload:videoModule?.uploadTools});
+    inner=await startOAuthHttpLab(forbidden,policy,{connectionOnly,draftOnly:!publishing,fileProbe,byteProbe,linkedInDrafts,linkedInExecution:execution,mediaIngestion:mediaRuntime,integratedMedia:imageModule,videoReferenceProbe,videoStatus:videoStatus?requestInstalledVideoStatusCandidate:undefined,videoIntake:videoIntake?createVideoIntakeExecutorCandidate(dir):undefined,videoDraft:videoModule?.createDraft,videoUpload:videoModule?.uploadTools,videoPublication:videoModule?.publicationTools});
   }catch(e){try{await closeModule();}finally{try{await mediaRuntime?.close();}finally{try{await reviewDb?.close();}finally{await db?.close();}}}throw e;}
   let active=0;
   const server=createServer({requestTimeout:10000,maxHeaderSize:16384},(req,res)=>{
@@ -269,8 +278,9 @@ export async function startPublicConnection(dir:string,caPath:string,port=18081,
   return {port:addr.port,close:async()=>{const closing=new Promise<void>((ok,fail)=>server.close(e=>e?fail(e):ok()));server.closeAllConnections();const stopping=mediaRuntime?.close();try{await closing;}finally{try{await inner.close();}finally{try{await closeModule();}finally{try{await stopping;}finally{try{await reviewDb?.close();}finally{await db?.close();}}}}}}};
 }
 async function main(){
-  if(process.getuid?.()===0||!(process.argv.length===4||(process.argv.length===5&&['--drafts','--owner-review','--publication','--multimedia','--multimedia-video-reference','--multimedia-video-status','--multimedia-video-intake','--multimedia-video-review','--multimedia-video-upload','--file-probe','--media-ingestion'].includes(process.argv[4]))))throw Error('run as unprivileged operator with private directory and CA');
-  const videoUpload=process.argv[4]==='--multimedia-video-upload';
+  if(process.getuid?.()===0||!(process.argv.length===4||(process.argv.length===5&&['--drafts','--owner-review','--publication','--multimedia','--multimedia-video-reference','--multimedia-video-status','--multimedia-video-intake','--multimedia-video-review','--multimedia-video-upload','--multimedia-video-publication','--file-probe','--media-ingestion'].includes(process.argv[4]))))throw Error('run as unprivileged operator with private directory and CA');
+  const videoPublication=process.argv[4]==='--multimedia-video-publication';
+  const videoUpload=process.argv[4]==='--multimedia-video-upload'||videoPublication;
   const videoReview=process.argv[4]==='--multimedia-video-review'||videoUpload;
   const videoIntake=process.argv[4]==='--multimedia-video-intake'||videoReview;
   const videoStatus=process.argv[4]==='--multimedia-video-status'||videoIntake;
@@ -279,7 +289,7 @@ async function main(){
   const publishing=process.argv[4]==='--publication'||integrated;
   const ownerReview=process.argv[4]==='--owner-review'||publishing;
   const mode=integrated?'multimedia':publishing?'publication':process.argv[4]==='--media-ingestion'?'media':process.argv[4]==='--drafts'||ownerReview?'drafts':'status';
-  const app=await startPublicConnection(process.argv[2],process.argv[3],18081,mode,ownerReview,process.argv[4]==='--file-probe',videoReferenceProbe,videoStatus,videoIntake,videoReview,videoUpload);
+  const app=await startPublicConnection(process.argv[2],process.argv[3],18081,mode,ownerReview,process.argv[4]==='--file-probe',videoReferenceProbe,videoStatus,videoIntake,videoReview,videoUpload,videoPublication);
   console.log('PUBLIC_CONNECTION_LOOPBACK_READY: 127.0.0.1:'+app.port+'; mode='+mode+'; file probe='+(process.argv[4]==='--file-probe')+'; owner review='+ownerReview+'; publication '+(publishing?'enabled':'disabled'));
   let closing=false;const stop=()=>{if(closing)return;closing=true;void app.close().catch(()=>{process.exitCode=1;});};
   process.on('SIGTERM',stop);process.on('SIGINT',stop);

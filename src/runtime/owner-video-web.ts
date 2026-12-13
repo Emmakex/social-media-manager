@@ -2,6 +2,7 @@
 // Unmounted review-only browser adapter. Exact Host/TLS and header bounds
 // must be enforced by trusted ingress. Optional broker-backed playback; no execution or public route.
 import type { OwnerSessionPort } from './owner-session.ts';
+import type { VideoPublication } from '../service/video-publication.ts';
 import type { OwnerVideoReviewService } from '../service/owner-video-review.ts';
 import type { Context } from '../service/publication-service.ts';
 import type { createVideoUploadApprovalService } from '../service/video-upload-approval-service.ts';
@@ -30,19 +31,20 @@ function token(cookie:string|undefined){
 }
 type Request={method:string;url:string;origin?:string;cookie?:string;contentType?:string;body?:string;range?:string;fetchSite?:string;signal?:AbortSignal};
 type Review=Awaited<ReturnType<OwnerVideoReviewService['review']>>;
-function render(r:Review,playback:boolean){
+function render(r:Review,playback:boolean,publish=false){
   if(!id(r.draftId)||!id(r.planId)||!hex(r.hash)||!hex(r.csrf)||!hex(r.video.sha256)||
     r.publicationEnabled!==false||r.visibility!=='PUBLIC'||r.account!=='linkedin-personal')throw Error('invalid review');
   const media='/owner/video/media?'+new URLSearchParams({draftId:r.draftId,planId:r.planId,hash:r.hash});
   const player=playback?'<video controls playsinline preload="metadata" src="'+h(media)+'"></video><p>Reproducción privada del archivo original.</p>':'<p>Esta pantalla comprueba la identidad del archivo; todavía no permite reproducirlo.</p>';
-  return page('Revisar publicación con vídeo','<p>LinkedIn personal · Visibilidad pública</p><h2>Título</h2><pre>'+h(r.title)+'</pre><h2>Texto exacto</h2><pre>'+h(r.text)+'</pre><h2>Archivo validado y subido</h2><p>'+r.video.byteLength+' bytes</p><p>SHA-256: <code>'+h(r.video.sha256)+'</code></p>'+player+'<p>Caduca: '+h(new Date(r.expiresAt).toISOString())+'</p><p>Huella de revisión: <code>'+h(r.hash)+'</code></p><form method="post" action="/owner/video/approve">'+ids(r.draftId,r.planId)+hidden('hash',r.hash)+hidden('csrf',r.csrf)+'<label><input type="checkbox" name="confirm" value="yes" required> Confirmo el texto, título, archivo identificado y cuenta pública.</label><button type="submit">Registrar revisión</button></form><p>Esta revisión no autoriza ni realiza la publicación.</p>');
+  return page('Revisar publicación con vídeo','<p>LinkedIn personal · Visibilidad pública</p><h2>Título</h2><pre>'+h(r.title)+'</pre><h2>Texto exacto</h2><pre>'+h(r.text)+'</pre><h2>Archivo validado y subido</h2><p>'+r.video.byteLength+' bytes</p><p>SHA-256: <code>'+h(r.video.sha256)+'</code></p>'+player+'<p>Caduca: '+h(new Date(r.expiresAt).toISOString())+'</p><p>Huella de revisión: <code>'+h(r.hash)+'</code></p><form method="post" action="/owner/video/approve">'+ids(r.draftId,r.planId)+hidden('hash',r.hash)+hidden('csrf',r.csrf)+(publish?'<label><input type="checkbox" name="confirm" value="publish-once" required> Autorizo publicar este vídeo, título y texto íntegro en mi LinkedIn público una sola vez.</label><button type="submit">Autorizar publicación</button></form><p>La autorización no envía la publicación. Vuelve a ChatGPT y solicita publicarla.</p>':'<label><input type="checkbox" name="confirm" value="yes" required> Confirmo el texto, título, archivo identificado y cuenta pública.</label><button type="submit">Registrar revisión</button></form><p>Esta revisión no autoriza ni realiza la publicación.</p>'));
 }
 export class OwnerVideoWeb{
   #sessions:OwnerSessionPort;
   #service:Pick<OwnerVideoReviewService,'review'|'approve'>;
   #preview?:Pick<OwnerVideoPreviewCandidate,'range'>;
+  #publication?:VideoPublication;
   #upload?:{service:ReturnType<typeof createVideoUploadApprovalService>;preview:Pick<OwnerVideoPreviewCandidate,'range'>};
-  constructor(sessions:OwnerSessionPort,service:Pick<OwnerVideoReviewService,'review'|'approve'>,preview?:Pick<OwnerVideoPreviewCandidate,'range'>,upload?:{service:ReturnType<typeof createVideoUploadApprovalService>;preview:Pick<OwnerVideoPreviewCandidate,'range'>}){this.#sessions=sessions;this.#service=service;this.#preview=preview;this.#upload=upload;}
+  constructor(sessions:OwnerSessionPort,service:Pick<OwnerVideoReviewService,'review'|'approve'>,preview?:Pick<OwnerVideoPreviewCandidate,'range'>,upload?:{service:ReturnType<typeof createVideoUploadApprovalService>;preview:Pick<OwnerVideoPreviewCandidate,'range'>},publication?:VideoPublication){this.#sessions=sessions;this.#service=service;this.#preview=preview;this.#upload=upload;this.#publication=publication;}
   async handle(r:Request){
     if(r.url.length>2048||!r.url.startsWith('/owner/video/')||/[\\#\r\n]/.test(r.url))return denied();
     let u:URL;try{u=new URL(r.url,origin);}catch{return denied();}
@@ -105,9 +107,9 @@ export class OwnerVideoWeb{
         if(exact(u.searchParams,['draftId','planId','utm_source'])&&u.searchParams.get('utm_source')==='chatgpt.com')return reply(303,'',{location:path(d,p)});
         if(!exact(u.searchParams,['draftId','planId']))return denied();
         if(!t||!this.#sessions.authenticated(t))return reply(200,page('Acceso a la revisión de vídeo','<form method="post" action="/owner/video/login">'+ids(d,p)+'<label for="password">Clave del propietario</label><input id="password" type="password" name="password" maxlength="64" autocomplete="current-password" required><button type="submit">Acceder</button></form>'));
-        const v=await this.#service.review(context,t,d,p);
+        const v=await (this.#publication??this.#service).review(context,t,d,p);
         if(!this.#sessions.authenticated(t)||v.draftId!==d||v.planId!==p)return denied();
-        return reply(200,render(v,this.#preview!==undefined));
+        return reply(200,render(v,this.#preview!==undefined,this.#publication!==undefined));
       }
       if(r.method!=='POST'||u.search||r.origin!==origin||!/^application\/x-www-form-urlencoded(?:;\s*charset=utf-8)?$/i.test(r.contentType??'')||
         typeof r.body!=='string'||Buffer.byteLength(r.body)>4096)return denied();
@@ -120,7 +122,14 @@ export class OwnerVideoWeb{
       }
       if(u.pathname==='/owner/video/approve'&&exact(f,['draftId','planId','hash','csrf','confirm'])){
         const hash=f.get('hash'),csrf=f.get('csrf');
-        if(!t||!this.#sessions.authenticated(t)||!hex(hash)||!hex(csrf)||f.get('confirm')!=='yes')return denied();
+        if(!t||!this.#sessions.authenticated(t)||!hex(hash)||!hex(csrf))return denied();
+        if(this.#publication){
+          if(f.get('confirm')!=='publish-once')return denied();
+          const a=await this.#publication.approve(context,t,d,p,hash,csrf,'publish-once');
+          if(a.state!=='publication-approved'||a.hash!==hash)return denied();
+          return reply(200,page('Publicación autorizada','<p>Vuelve a ChatGPT y solicita publicar. Esta página no ha enviado nada a LinkedIn.</p>'));
+        }
+        if(f.get('confirm')!=='yes')return denied();
         const e=await this.#service.approve(context,t,d,p,hash,csrf,'yes');
         if(e.state!=='reviewed'||e.executionEligible!==false||e.draftId!==d||e.planId!==p||e.hash!==hash)throw Error('invalid evidence');
         return reply(200,page('Revisión registrada','<p>La revisión está registrada. No se ha enviado contenido a LinkedIn. La ejecución sigue desactivada.</p>'));

@@ -1,5 +1,7 @@
 // Copyright (c) 2026 Eduardo Yauri. All rights reserved.
 // Owner review and draft composition. No video upload or provider submission.
+import { createInstalledVideoPublication } from '../runtime/video-publication-installed.ts';
+import type { VideoPublication,VideoPublicationGate } from './video-publication.ts';
 import { join } from 'node:path';
 import { createVideoUploadApprovalService } from './video-upload-approval-service.ts';
 import { createVideoUploadJobs } from './video-upload-jobs.ts';
@@ -21,22 +23,22 @@ type Receipt=Readonly<Descriptor & {owner:string;video:string;parts:number}>;
 type Read=(d:Descriptor,first:number,last:number,signal:AbortSignal)=>Promise<Buffer>;
 type Dependencies=Readonly<{sessions:OwnerSessions;draftPort:VideoDraftPort;reviewPort:VideoReviewPort;
   resolveIdentity:()=>Promise<Identity>;readUploadedReceipt:(owner:string,d:Descriptor)=>Promise<Receipt>;
-  readRange:Read;now?:()=>number;upload?:ReturnType<typeof createVideoUploadApprovalService>}>;
+  readRange:Read;now?:()=>number;upload?:ReturnType<typeof createVideoUploadApprovalService>;publication?:VideoPublication}>;
 export function createOwnerVideoReviewComposition(d:Dependencies){
   const sessions=scopedOwnerSession(d.sessions,'video-review');
   const drafts=new VideoDraftStore(d.draftPort,d.now),reviews=new VideoReviewLedger(d.reviewPort);
   const service=new OwnerVideoReviewService({sessions,now:d.now,
     readPlan:(w,id,p)=>drafts.read(w,id,p),resolveIdentity:d.resolveIdentity,readUploadedReceipt:d.readUploadedReceipt,
     recordReview:e=>reviews.record(e)});
-  const preview=new OwnerVideoPreviewCandidate(service,d.readRange);
-  const web=new OwnerVideoWeb(sessions,service,preview,d.upload?{service:d.upload,preview:new OwnerVideoPreviewCandidate(d.upload,d.readRange)}:undefined);
+  const preview=new OwnerVideoPreviewCandidate(d.publication??service,d.readRange);
+  const web=new OwnerVideoWeb(sessions,service,preview,d.upload?{service:d.upload,preview:new OwnerVideoPreviewCandidate(d.upload,d.readRange)}:undefined,d.publication);
   // Expose only browser handler, not creation, upload, readRange or execution.
   return Object.freeze({handle:web.handle.bind(web),publicationEnabled:false as const});
 }
 // Fixed production adapters. Enrollment is local and checked on each snapshot;
 // this does not prove live provider availability and grants no execution.
 export function createInstalledOwnerVideoReviewComposition(d:Readonly<{sessions:OwnerSessions;draftPort:VideoDraftPort;
-  reviewPort:VideoReviewPort;resolveAccount:()=>Promise<string>;uploadEnabled?:boolean}>){
+  reviewPort:VideoReviewPort;resolveAccount:()=>Promise<string>;uploadEnabled?:boolean;publicationGate?:()=>Promise<VideoPublicationGate>}>){
   const home='/home/ubuntu',vault=join(home,'.smm-linkedin-personal');
   const deps:Dependencies={...d,
     resolveIdentity:async()=>{
@@ -51,8 +53,12 @@ export function createInstalledOwnerVideoReviewComposition(d:Readonly<{sessions:
     resolveIdentity:deps.resolveIdentity,read:deps.readRange}):undefined;
   const jobs=store?createVideoUploadJobs({store,resolveIdentity:deps.resolveIdentity,
     execute:createInstalledApprovedVideoUploadExecutor(d.resolveAccount)}):undefined;
-  const web=createOwnerVideoReviewComposition({...deps,upload});
+  const drafts=new VideoDraftStore(d.draftPort);
+  const publication=d.publicationGate?createInstalledVideoPublication({sessions:scopedOwnerSession(d.sessions,'video-publication'),
+    readPlan:(w,id,p)=>drafts.read(w,id,p),resolveIdentity:deps.resolveIdentity,readUploadedReceipt:deps.readUploadedReceipt,gate:d.publicationGate}):undefined;
+  const web=createOwnerVideoReviewComposition({...deps,upload,publication});
   return Object.freeze({...web,createDraft:createVideoDraftCandidate({...deps,drafts:new VideoDraftStore(d.draftPort)}),
+    publicationTools:publication,
     uploadTools:upload&&jobs?Object.freeze({prepare:upload.prepare,jobs}):undefined,
     close:async()=>{await jobs?.close();}});
 }
