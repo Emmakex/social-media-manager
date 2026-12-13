@@ -224,6 +224,13 @@ test('real MP4 Chrome playback, seek, exact caption and owner review over privat
     await cdp.evaluate('document.querySelector("video").pause(); true');
     assert.ok(ranges.length>=2&&ranges.some(r=>r.last>=4*1024*1024),'browser must access media beyond first response cap');
     assert.ok(ranges.every(r=>r.last-r.first+1<=4*1024*1024));
+    let covered=0;
+    for(const range of [...ranges].sort((a,b)=>a.first-b.first)){
+      assert.ok(range.first<=covered,'gap in media coverage');
+      covered=Math.max(covered,range.last+1);
+    }
+    assert.equal(covered,bytes.length,'complete original covered by verified ranges');
+    console.log('VIDEO_BROWSER_FULL_MP4_PLAYBACK_AND_SEEK_OK');
     assert.ok(responses.some(r=>r.route==='/owner/video/media'&&r.status===206&&r.range));
     assert.equal(records.size,0);
     assert.equal(await cdp.evaluate('document.querySelector("form").checkValidity()'),false);
@@ -235,7 +242,15 @@ test('real MP4 Chrome playback, seek, exact caption and owner review over privat
       assert.equal(p.length,1);assert.equal(p[0].originMatched,true);assert.equal(p[0].refererOriginOnly,true);
     }
     assert.equal(hash(await readFile(journalPath)),before);assert.equal(hash(await readFile(source)),descriptor.sha256);
-    assert.ok(cdp.requests.every(u=>u.startsWith(origin+'/')||u==='about:blank'));
+    // Native controls may request inline data assets; these do not use a network.
+    // Keep an exact origin allowlist for HTTP(S), permit only local inline URLs.
+    const allowed=u=>u.startsWith(origin+'/')||u==='about:blank'||u.startsWith('data:')||u.startsWith('blob:'+origin+'/');
+    const unexpected=cdp.requests.filter(u=>!allowed(u)).map(u=>{
+      try{const p=new URL(u);return {scheme:p.protocol,host:p.hostname};}
+      catch{return {scheme:'invalid',host:''};}
+    });
+    assert.deepEqual(unexpected,[],'unexpected browser request destinations (scheme/host only)');
+    console.log('VIDEO_BROWSER_NETWORK_DESTINATIONS_OK');
     console.log('REAL_HTTPS_MP4_PLAYBACK_SEEK_REVIEW_OK_NO_PUBLICATION');
   }catch(e){testFailure=e;
     let page=null;
