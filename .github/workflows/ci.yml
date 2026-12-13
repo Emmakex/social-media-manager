@@ -117,6 +117,30 @@ jobs:
           SMM_IMAGE_ASSET_TLS_LAB=1 "$candidate" --experimental-strip-types --test test/image-asset-https.integration.mjs
           "$candidate" --experimental-strip-types --test test/image-asset-pilot-fixture.test.ts test/image-asset-pilot-journal.test.ts test/image-asset-pilot-simulation.test.ts test/image-asset-pilot-preflight.test.ts test/linkedin-image-asset-pilot.test.ts test/linkedin-rest-image-contract.test.ts test/linkedin-media-capability.test.ts
           echo NODE24_LAB_COMPATIBILITY_OK_NO_INSTALL
+  video-browser:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22.23.5'
+      - run: npm ci --ignore-scripts --no-audit --no-fund
+      - name: Real isolated HTTPS MP4 browser playback and review
+        env:
+          SMM_BROWSER_INTEGRATION: '1'
+        run: |
+          set -Eeuo pipefail
+          umask 077
+          test "$RUNNER_ENVIRONMENT" = github-hosted
+          SMM_BROWSER_BIN=$(command -v google-chrome || command -v chromium || command -v chromium-browser)
+          export SMM_BROWSER_BIN
+          "$SMM_BROWSER_BIN" --version
+          test -x /usr/bin/ffmpeg
+          node --check test/owner-video-browser.integration.mjs
+          node --experimental-strip-types --test test/owner-video-browser.integration.mjs
   mongo-image-auth:
     runs-on: ubuntu-latest
     timeout-minutes: 5
