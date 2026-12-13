@@ -1,0 +1,5 @@
+# OVH preview isolation and cross-UID rehearsal
+
+Operator transcript, 2026-12-13: b58e7ffc6db8056ff2af83e54d7a2a9d1e010dcd passed CI 49141364088 and returned VIDEO_PREVIEW_FRESH_PREFLIGHT_OK, VIDEO_PREVIEW_READ_ONLY_NAMESPACE_OK, VIDEO_PREVIEW_STAGED_DISABLED, NO_GATEWAY_CHANGE, NO_REAL_VIDEO_TRANSFER, NO_PUBLICATION. Staged service remains disabled.
+
+The disposable cross-UID lab uses identical installed transport/reader code, a synthetic 4 MiB+100-byte file and synthetic validated journal in a root-created /run lab, its own lock, and temporary units derived from staged units. It denies access to production state, checks 0600 socket ownership and broker UID denial, reads one 4 MiB range and denies a mismatched digest. Checks synthetic journal/source digests unchanged; cleanup stops accepted instances and removes only lab units/files. No actual decoder certification (fixture is synthetic bytes, not MP4), live socket start, gateway changes, provider call or posting. CI is offline/static; run on OVH only after CI passes. Browser and production socket activation remain separate.
