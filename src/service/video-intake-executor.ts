@@ -53,9 +53,12 @@ export function createVideoIntakeExecutorCandidate(root:string,deps:Dependencies
       const check=async(force=false)=>{
         checkAbort();
         if(force||performance.now()-lastOAuth>=1000){
-          requireVideoIntakeOwner(await authorize());lastOAuth=performance.now();
+          try{requireVideoIntakeOwner(await authorize());}catch{console.error('VIDEO_GATEWAY_CHECK_FAILED oauth');deny();}
+          lastOAuth=performance.now();
         }
-        await authority.check(grant);await approval.check();checkAbort();
+        try{await authority.check(grant);}catch{console.error('VIDEO_GATEWAY_CHECK_FAILED policy');deny();}
+        try{await approval.check();}catch{console.error('VIDEO_GATEWAY_CHECK_FAILED approval');deny();}
+        checkAbort();
       };
       await check(true);
       const r=await deps.forward(video.download_url,p.host,'video/mp4',approval.approved,()=>check(),controller.signal);
