@@ -16,11 +16,10 @@ async function privateDir(p:string){
   const s=await lstat(p);
   if(resolve(p)!==p||await realpath(p)!==p||!s.isDirectory()||s.uid!==process.getuid?.()||(s.mode&0o7777)!==0o700)deny();
 }
-export async function inspectValidatedVideoRangesCandidate(root:string,approved:Identity,rawInitialization:unknown,
-  consume:Consume,now=Date.now,signal?:AbortSignal){
+async function inspect(root:string,approved:Identity,init:ReturnType<typeof parseVideoInitialization>|null,
+  consume:Consume|null,now:()=>number,signal?:AbortSignal){
   const expected=Object.freeze({...approved});
   if(!/^[a-f0-9]{64}$/.test(expected.sha256))deny();
-  const init=parseVideoInitialization(rawInitialization,expected.byteLength,now(),'large-offline');
   await privateDir(root);await privateDir(join(root,'input'));
   const journal=await openVideoJobJournalCandidate(root,now,true);
   try{
@@ -35,7 +34,7 @@ export async function inspectValidatedVideoRangesCandidate(root:string,approved:
          initial.uid!==BigInt(uid)||(initial.mode&0o7777n)!==0o444n||initial.size!==BigInt(expected.byteLength))deny();
       const same=(s:typeof initial)=>s.isFile()&&s.nlink===1n&&s.dev===initial.dev&&s.ino===initial.ino&&s.uid===initial.uid&&s.mode===initial.mode&&s.size===initial.size&&s.mtimeNs===initial.mtimeNs&&s.ctimeNs===initial.ctimeNs;
       const check=async()=>{
-        if(signal?.aborted||now()>=init.expiresAt||await videoIntakeRecoveryPendingCandidate(root))deny();
+        if(signal?.aborted||(init!==null&&now()>=init.expiresAt)||await videoIntakeRecoveryPendingCandidate(root))deny();
         await privateDir(root);await privateDir(join(root,'input'));
         if(!same(await f.stat({bigint:true}))||!same(await lstat(path,{bigint:true})))deny();
         const current=journal.status();
@@ -61,6 +60,8 @@ export async function inspectValidatedVideoRangesCandidate(root:string,approved:
         await check();
       }
       await verifyDigest();
+      if(init===null)return Object.freeze({byteLength:expected.byteLength,parts:0,digestVerified:true,contractOnly:true,publicationEnabled:false});
+      if(consume===null)deny();
       const aggregate=createHash('sha256');
       let count=0;
       for(const [index,p] of init.parts.entries()){
@@ -77,4 +78,13 @@ export async function inspectValidatedVideoRangesCandidate(root:string,approved:
       return Object.freeze({byteLength:count,parts:init.parts.length,digestVerified:true,contractOnly:true,publicationEnabled:false});
     }finally{await f.close();}
   }finally{journal.close();}
+}
+
+// Verify the retained original before any external asset registration.
+export function verifyValidatedVideoSourceCandidate(root:string,approved:Identity,now=Date.now,signal?:AbortSignal){
+  return inspect(root,approved,null,null,now,signal);
+}
+export function inspectValidatedVideoRangesCandidate(root:string,approved:Identity,rawInitialization:unknown,
+  consume:Consume,now=Date.now,signal?:AbortSignal){
+  return inspect(root,approved,parseVideoInitialization(rawInitialization,approved.byteLength,now(),'large-offline'),consume,now,signal);
 }
