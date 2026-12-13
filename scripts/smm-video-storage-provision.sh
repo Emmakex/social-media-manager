@@ -66,7 +66,7 @@ systemctl --user show "$svc" -p ExecStart --value | grep -q -- '--multimedia-vid
 db_before="$(sudo sha256sum "$state/video-jobs.sqlite" | cut -d' ' -f1)"
 for p in "$storage" "$unit_path"; do sudo test ! -e "$p"; sudo test ! -L "$p"; done
 [[ -z "$(systemctl show "$unit" -p FragmentPath --value || true)" ]]
-if mountpoint -q "$input"; then echo VIDEO_STORAGE_ALREADY_MOUNTED >&2; exit 1; fi
+if sudo mountpoint -q "$input"; then echo VIDEO_STORAGE_ALREADY_MOUNTED >&2; exit 1; fi
 avail="$(df -B1 --output=avail /var/lib | tail -n 1 | tr -d ' ')"
 [[ "$avail" =~ ^[0-9]+$ && "$avail" -ge 536870912 ]]
 # Confirm the deployed journal is idle through the existing read-only status endpoint.
@@ -82,7 +82,7 @@ echo VIDEO_STORAGE_PREFLIGHT_OK
 if [[ "$mode" == preflight-only ]]; then echo NO_STORAGE_CHANGE; exit 0; fi
 stage=create-volume
 changed=1
-sudo mkdir -m 0700 "$storage"
+sudo mkdir -m 0711 "$storage"
 sudo fallocate -l 201326592 "$image"
 sudo chmod 0600 "$image"
 [[ "$(sudo stat -c '%u:%a:%s:%F' "$image")" == '0:600:201326592:regular file' ]]
@@ -96,8 +96,14 @@ blocks="$(sudo stat -c %b "$image")"
 # lock the existing file but cannot replace its pathname.
 sudo install -d -m 0711 "$storage/locks"
 sudo install -m 0600 -o "$account" -g "$account" /dev/null "$storage/locks/broker.lock"
-# storage itself is root-only: use a separate traversable root-owned lock path
-# only when future writer deployment is reviewed. Do not expose it now.
+# Parent directories are root-owned and traverse-only; the image stays root:root 0600.
+[[ "$(sudo stat -c '%u:%a' "$storage")" == 0:711 ]]
+[[ "$(sudo stat -c '%u:%a' "$storage/locks")" == 0:711 ]]
+[[ "$(sudo stat -c '%u:%a:%h' "$storage/locks/broker.lock")" == "$uid:600:1" ]]
+sudo -u "$account" -- /usr/bin/flock -n -E 75 "$storage/locks/broker.lock" /usr/bin/true
+if sudo -u "$account" -- test -r "$image"; then exit 1; fi
+if sudo -u "$account" -- test -w "$storage/locks"; then exit 1; fi
+echo VIDEO_STORAGE_LOCK_BOUNDARY_OK
 stage=mount-unit
 scratch="$(mktemp -d)"
 cat > "$scratch/mount.conf" <<EOF
@@ -108,7 +114,7 @@ Description=Private SMM bounded video input storage
 What=$image
 Where=$input
 Type=ext4
-Options=loop,nodev,nosuid,noexec,nodiscard
+Options=loop,nodev,nosuid,noexec,nodiscard,nofail
 TimeoutSec=30s
 
 [Install]
@@ -123,11 +129,11 @@ sudo install -m 0644 "$scratch/mount.conf" "$unit_path"
 sudo systemctl daemon-reload
 sudo systemctl start "$unit"
 stage=verify-mounted-volume
-[[ "$(findmnt -rn -M "$input" -o FSTYPE)" == ext4 ]]
-loop="$(findmnt -rn -M "$input" -o SOURCE)"
+[[ "$(sudo findmnt -rn -M "$input" -o FSTYPE)" == ext4 ]]
+loop="$(sudo findmnt -rn -M "$input" -o SOURCE)"
 [[ "$loop" =~ ^/dev/loop[0-9]+$ ]]
 [[ "$(sudo losetup -n -O BACK-FILE "$loop")" == "$image" ]]
-options=",$(findmnt -rn -M "$input" -o OPTIONS),"
+options=",$(sudo findmnt -rn -M "$input" -o OPTIONS),"
 for opt in rw nodev nosuid noexec; do [[ "$options" == *",$opt,"* ]]; done
 sudo rmdir "$input/lost+found"
 sudo chown "$account:$account" "$input"
@@ -140,16 +146,16 @@ echo "VIDEO_STORAGE_AVAILABLE_BYTES=$available"
 # Exercise unmounted fail-closed permissions and remount the same filesystem.
 stage=remount-rehearsal
 sudo systemctl stop "$unit"
-if mountpoint -q "$input"; then exit 1; fi
+if sudo mountpoint -q "$input"; then exit 1; fi
 [[ "$(sudo stat -c '%u:%a:%F' "$input")" == '0:0:directory' ]]
 if sudo -u "$account" -- test -w "$input"; then exit 1; fi
 echo VIDEO_STORAGE_UNMOUNTED_WRITE_DENIED
 sudo systemctl start "$unit"
-[[ "$(findmnt -rn -M "$input" -o FSTYPE)" == ext4 ]]
-loop="$(findmnt -rn -M "$input" -o SOURCE)"
+[[ "$(sudo findmnt -rn -M "$input" -o FSTYPE)" == ext4 ]]
+loop="$(sudo findmnt -rn -M "$input" -o SOURCE)"
 [[ "$loop" =~ ^/dev/loop[0-9]+$ ]]
 [[ "$(sudo losetup -n -O BACK-FILE "$loop")" == "$image" ]]
-options=",$(findmnt -rn -M "$input" -o OPTIONS),"
+options=",$(sudo findmnt -rn -M "$input" -o OPTIONS),"
 for opt in rw nodev nosuid noexec; do [[ "$options" == *",$opt,"* ]]; done
 [[ "$(sudo stat -c '%u:%g:%a:%F' "$input")" == "$uid:$gid:700:directory" ]]
 [[ -z "$(sudo find "$input" -mindepth 1 -maxdepth 1 -print -quit)" ]]
