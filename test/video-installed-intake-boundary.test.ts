@@ -1,0 +1,38 @@
+// Copyright (c) 2026 Eduardo Yauri. All rights reserved.
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { Readable } from 'node:stream';
+import { createHash } from 'node:crypto';
+import { parseInstalledVideoMountCandidate,verifyVideoCapacityCandidate } from '../src/runtime/video-installed-storage.ts';
+import { encodeVideoIntakeHeaderCandidate,readVideoIntakeFrameCandidate,parseVideoIntakeHeaderCandidate } from '../src/runtime/video-intake-frame.ts';
+const mount='71 32 7:4 / /var/lib/smm-video-broker/input rw,nosuid,nodev,noexec,relatime - ext4 /dev/loop4 rw\n';
+test('installed mount guard accepts only exact ext4 loop root and restrictive options',()=>{
+  assert.deepEqual(parseInstalledVideoMountCandidate(mount),{id:'71',device:'7:4',source:'/dev/loop4'});
+  for(const raw of ['',mount+mount,mount.replace('noexec,',''),mount.replace('ext4','tmpfs'),mount.replace('7:4','8:4'),mount.replace(' / /var',' /other /var'),mount.replace('rw,nosuid','ro,nosuid')])
+    assert.throws(()=>parseInstalledVideoMountCandidate(raw));
+  verifyVideoCapacityCandidate(46986n,4096n);
+  assert.throws(()=>verifyVideoCapacityCandidate(50000n,4096n));
+  assert.throws(()=>verifyVideoCapacityCandidate(40000n,4096n));
+});
+const bytes=Buffer.alloc(149000,7);
+const header=parseVideoIntakeHeaderCandidate({version:1,operation:'receive',sha256:createHash('sha256').update(bytes).digest('hex'),byteLength:bytes.length});
+const wire=encodeVideoIntakeHeaderCandidate(header);
+test('fragmented prefix and body decode exactly once with bounded chunks',async()=>{
+  const stream=Readable.from([wire.subarray(0,2),wire.subarray(2,7),Buffer.concat([wire.subarray(7),bytes])]);
+  const r=await readVideoIntakeFrameCandidate(stream);
+  assert.deepEqual(r.header,header);
+  const h=createHash('sha256');let n=0;
+  for await(const b of r.body){assert.ok(b.length<=65536);h.update(b);n+=b.length;}
+  assert.equal(n,bytes.length);assert.equal(h.digest('hex'),header.sha256);
+});
+test('reject truncated, excess and invalid frames before accepting a complete body',async()=>{
+  for(const b of [bytes.subarray(0,bytes.length-1),Buffer.concat([bytes,Buffer.from('x')])]){
+    const r=await readVideoIntakeFrameCandidate(Readable.from([wire,b]));
+    await assert.rejects(async()=>{for await(const _ of r.body){}});
+  }
+  await assert.rejects(readVideoIntakeFrameCandidate(Readable.from([Buffer.from([0,0,255,255])])));
+  await assert.rejects(readVideoIntakeFrameCandidate(Readable.from([wire.subarray(0,6)])));
+  assert.throws(()=>parseVideoIntakeHeaderCandidate({...header,url:'https://example.invalid'}));
+  assert.throws(()=>parseVideoIntakeHeaderCandidate({...header,byteLength:160*1024*1024+1}));
+  assert.throws(()=>parseVideoIntakeHeaderCandidate({...header,sha256:'f'}));
+});
