@@ -122,3 +122,30 @@ async function directExchange(r:Wire):Promise<Raw>{
 export function createVideoUploadHttpsTransportCandidate(target:Target,token:string,signal:AbortSignal){
   return createVideoUploadHttpsPolicy(target,token,directExchange,Date.now,signal);
 }
+
+// Separate fixed two-request identity verification. No upload or Posts route.
+// Accept only the exact existing enrollment credentials and official endpoints.
+export function createVideoIdentityHttpsTransportCandidate(credentials:Readonly<{clientId:string;clientSecret:string;accessToken:string}>,outer:AbortSignal):typeof fetch{
+  const c=Object.freeze({...credentials});
+  if(!tokenPattern.test(c.accessToken)||c.accessToken.length>8192)deny();
+  const body=new URLSearchParams({client_id:c.clientId,client_secret:c.clientSecret,token:c.accessToken}).toString();
+  let step=0,busy=false,closed=false;
+  return async(input,init)=>{
+    if(closed||busy||outer.aborted)deny();busy=true;
+    try{
+      const first=step===0;
+      if(step>1||typeof input!=='string'||input!==(first?'https://www.linkedin.com/oauth/v2/introspectToken':'https://api.linkedin.com/v2/userinfo')||
+        init?.method!==(first?'POST':'GET')||init.redirect!=='error'||init.cache!=='no-store'||!init.signal||init.signal.aborted)deny();
+      const expected:Record<string,string>=first?{'content-type':'application/x-www-form-urlencoded',accept:'application/json'}:
+        {authorization:'Bearer '+c.accessToken,accept:'application/json'};
+      if(!sameHeaders(Object.fromEntries(new Headers(init.headers).entries()),expected)||
+        (first?init.body!==body:init.body!=null))deny();
+      step++;
+      const r=await directExchange({url:input,method:first?'POST':'GET',headers:expected,body:Buffer.from(first?body:''),
+        signal:AbortSignal.any([outer,init.signal,AbortSignal.timeout(10000)])});
+      if(r.status!==200||r.body.length>65536||!/^application\/json(?:\s*;|$)/i.test(r.contentType??''))deny();
+      if(step===2)closed=true;
+      return new Response(new Uint8Array(r.body),{status:200,headers:{'content-type':r.contentType??'application/json'}});
+    }catch{closed=true;deny();}finally{busy=false;}
+  };
+}
