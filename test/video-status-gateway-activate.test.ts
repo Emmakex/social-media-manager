@@ -59,3 +59,15 @@ test('activation distinguishes listener readiness from post-start assertions',()
   assert.ok(s.includes('VIDEO_STATUS_GATEWAY_LISTENER_READY'));
   assert.ok(s.includes('VIDEO_STATUS_ACTIVATION_FAILED_STAGE=%s RC=%s'));
 });
+
+test('effective drop-in ordering and both service properties are checked before restart',()=>{
+  const s=readFileSync(script,'utf8');
+  assert.ok(s.includes('DropInPaths --value'));
+  assert.ok(s.includes('drop="$drop_dir/$last_name.video-status.conf"'));
+  assert.ok(s.includes('"$(basename "$drop")" > "$last_name"'));
+  assert.ok(s.includes('"$actual_loaded" == "$expected_loaded"'));
+  assert.ok(s.includes('stage=effective-execstart'));
+  assert.ok(s.includes('VIDEO_STATUS_OVERRIDE_ROLLED_BACK_NO_RESTART'));
+  assert.ok(s.indexOf('stage=effective-execstart')<s.indexOf('touch "$state/restart-requested"'));
+  assert.ok(!s.includes('zzzz-video-status.conf'));
+});
