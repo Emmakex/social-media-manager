@@ -10,7 +10,7 @@ test('receive-only operator scripts preserve independent expiry and exact approv
     const r=spawnSync('bash',['-n',path.pathname],{encoding:'utf8'});assert.equal(r.status,0,r.stderr);
   }
   const s=readFileSync(arm,'utf8'),e=readFileSync(expire,'utf8');
-  for(const marker of ['APPROVE ONE VIDEO RECEIVE','ad677648dd5ba6b9dd3b4c1b97978980812fbbd0',
+  for(const marker of ['APPROVE ONE VIDEO RECEIVE','e1743135d515e4435d5ec2bccee676bb1754d23c',
     '549c1793d2ab106044066c6beceb9449c478c1d0','VIDEO_RECEIVE_STORAGE_GUARD_OK',
     'PRAGMA quick_check','expiresAt=now+120000','--on-active=125s','os.O_EXCL|os.O_NOFOLLOW',
     'VIDEO_RECEIVE_WINDOW_ARMED','NO_DECODER_ACTIVATION','NO_PUBLICATION'])assert.ok(s.includes(marker),marker);
