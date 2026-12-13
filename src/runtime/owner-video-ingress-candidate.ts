@@ -8,8 +8,8 @@ export function isOwnerVideoRoute(method:string,url:string){
   if(url.length>2048||!url.startsWith('/owner/video/')||/[\\#\r\n]/.test(url))return false;
   let u:URL;try{u=new URL(url,'https://'+host);}catch{return false;}
   if(u.host!==host||u.pathname!==url.split('?')[0])return false;
-  return method==='GET'&&['/owner/video/review','/owner/video/media'].includes(u.pathname)&&!!u.search||
-    method==='POST'&&['/owner/video/login','/owner/video/approve'].includes(u.pathname)&&!u.search;
+  return method==='GET'&&['/owner/video/review','/owner/video/media','/owner/video/upload/review','/owner/video/upload/media'].includes(u.pathname)&&!!u.search||
+    method==='POST'&&['/owner/video/login','/owner/video/approve','/owner/video/upload/login','/owner/video/upload/approve'].includes(u.pathname)&&!u.search;
 }
 export async function dispatchOwnerVideoCandidate(req:IncomingMessage,res:ServerResponse,web:Pick<OwnerVideoWeb,'handle'>){
   const reject=(status:number)=>{
@@ -25,7 +25,7 @@ export async function dispatchOwnerVideoCandidate(req:IncomingMessage,res:Server
   const length=req.headers['content-length'];
   if(req.headers.authorization!==undefined||req.headers['transfer-encoding']!==undefined||req.headers['if-range']!==undefined||
     (length!==undefined&&!/^\d{1,4}$/.test(length))||Number(length??0)>4096){reject(400);return;}
-  const media=(req.url??'').startsWith('/owner/video/media?');
+  const media=(req.url??'').startsWith('/owner/video/media?')||(req.url??'').startsWith('/owner/video/upload/media?');
   if((req.headers.range!==undefined&&!media)||(media&&Number(length??0)!==0)){reject(400);return;}
   const abort=new AbortController(),cancel=()=>abort.abort();
   req.once('aborted',cancel);res.once('close',cancel);

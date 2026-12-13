@@ -4,6 +4,7 @@
 import type { OwnerSessionPort } from './owner-session.ts';
 import type { OwnerVideoReviewService } from '../service/owner-video-review.ts';
 import type { Context } from '../service/publication-service.ts';
+import type { createVideoUploadApprovalService } from '../service/video-upload-approval-service.ts';
 import type { OwnerVideoPreviewCandidate } from './owner-video-preview-candidate.ts';
 const origin='https://social.kairoseth.com',cookieName='__Host-smm-owner';
 const context:Context=Object.freeze({actorId:'smm-owner',workspaceId:'smm-owner-workspace',channel:'owner-ui'});
@@ -40,13 +41,54 @@ export class OwnerVideoWeb{
   #sessions:OwnerSessionPort;
   #service:Pick<OwnerVideoReviewService,'review'|'approve'>;
   #preview?:Pick<OwnerVideoPreviewCandidate,'range'>;
-  constructor(sessions:OwnerSessionPort,service:Pick<OwnerVideoReviewService,'review'|'approve'>,preview?:Pick<OwnerVideoPreviewCandidate,'range'>){this.#sessions=sessions;this.#service=service;this.#preview=preview;}
+  #upload?:{service:ReturnType<typeof createVideoUploadApprovalService>;preview:Pick<OwnerVideoPreviewCandidate,'range'>};
+  constructor(sessions:OwnerSessionPort,service:Pick<OwnerVideoReviewService,'review'|'approve'>,preview?:Pick<OwnerVideoPreviewCandidate,'range'>,upload?:{service:ReturnType<typeof createVideoUploadApprovalService>;preview:Pick<OwnerVideoPreviewCandidate,'range'>}){this.#sessions=sessions;this.#service=service;this.#preview=preview;this.#upload=upload;}
   async handle(r:Request){
     if(r.url.length>2048||!r.url.startsWith('/owner/video/')||/[\\#\r\n]/.test(r.url))return denied();
     let u:URL;try{u=new URL(r.url,origin);}catch{return denied();}
     if(u.origin!==origin||u.pathname!==r.url.split('?')[0])return denied();
     const t=token(r.cookie);
     try{
+      if(u.pathname.startsWith('/owner/video/upload/')){
+        if(!this.#upload||!r.signal||r.signal.aborted)return denied();
+        const service=this.#upload.service,signal=r.signal;
+        const uploadPath=(p:string)=>'/owner/video/upload/review?planId='+p;
+        if(r.method==='GET'&&u.pathname==='/owner/video/upload/review'&&!r.body){
+          const p=u.searchParams.get('planId');
+          if(!id(p))return denied();
+          if(exact(u.searchParams,['planId','utm_source'])&&u.searchParams.get('utm_source')==='chatgpt.com')return reply(303,'',{location:uploadPath(p)});
+          if(!exact(u.searchParams,['planId']))return denied();
+          if(!t||!this.#sessions.authenticated(t))return reply(200,page('Acceso a la autorización de subida','<form method="post" action="/owner/video/upload/login">'+hidden('planId',p)+'<label for="password">Clave del propietario</label><input id="password" type="password" name="password" maxlength="64" autocomplete="current-password" required><button type="submit">Acceder</button></form>'));
+          const v=await service.review(context,t,p,signal);
+          if(!this.#sessions.authenticated(t)||v.planId!==p||!hex(v.hash)||!hex(v.csrf)||!hex(v.sha256)||v.publicationEnabled!==false)return denied();
+          const media='/owner/video/upload/media?'+new URLSearchParams({planId:p,hash:v.hash});
+          return reply(200,page('Autorizar únicamente la subida','<p>LinkedIn personal · El archivo se transferirá a LinkedIn, sin crear una publicación.</p><video controls playsinline preload="metadata" src="'+h(media)+'"></video><p>'+v.byteLength+' bytes</p><p>SHA-256: <code>'+h(v.sha256)+'</code></p><p>Caduca: '+h(new Date(v.expiresAt).toISOString())+'</p><form method="post" action="/owner/video/upload/approve">'+hidden('planId',p)+hidden('hash',v.hash)+hidden('csrf',v.csrf)+'<label><input type="checkbox" name="confirm" value="upload-only" required> Autorizo transferir este vídeo a LinkedIn, sin publicar.</label><button type="submit">Autorizar subida</button></form>'));
+        }
+        if(r.method==='GET'&&u.pathname==='/owner/video/upload/media'&&!r.body){
+          const p=u.searchParams.get('planId'),hash=u.searchParams.get('hash');
+          if(!id(p)||!hex(hash)||!t||!this.#sessions.authenticated(t)||!exact(u.searchParams,['planId','hash'])||
+            (r.origin!==undefined&&r.origin!==origin)||(r.fetchSite!==undefined&&r.fetchSite!=='same-origin')||typeof r.range!=='string')return denied();
+          const result=await this.#upload.preview.range({context,token:t,draftId:p,planId:p,hash,range:r.range,signal});
+          if(signal.aborted||!this.#sessions.authenticated(t))return denied();return result;
+        }
+        if(r.method!=='POST'||u.search||r.origin!==origin||!/^application\\/x-www-form-urlencoded(?:;\\s*charset=utf-8)?$/i.test(r.contentType??'')||
+          typeof r.body!=='string'||Buffer.byteLength(r.body)>4096)return denied();
+        const f=new URLSearchParams(r.body),p=f.get('planId');
+        if(!id(p))return denied();
+        if(u.pathname==='/owner/video/upload/login'&&exact(f,['planId','password'])){
+          const s=await this.#sessions.login(f.get('password')??'');
+          if(!s)return denied();
+          return reply(303,'',{location:uploadPath(p),'set-cookie':cookieName+'='+s+'; Path=/; Secure; HttpOnly; SameSite=Strict; Max-Age=600'});
+        }
+        if(u.pathname==='/owner/video/upload/approve'&&exact(f,['planId','hash','csrf','confirm'])){
+          const hash=f.get('hash'),csrf=f.get('csrf');
+          if(!t||!this.#sessions.authenticated(t)||!hex(hash)||!hex(csrf)||f.get('confirm')!=='upload-only')return denied();
+          const v=await service.approve(context,t,p,hash,csrf,'upload-only',signal);
+          if(v.planId!==p||v.hash!==hash||v.state!=='upload-approved'||v.publicationEnabled!==false)return denied();
+          return reply(200,page('Subida autorizada','<p>Vuelve a ChatGPT y solicita iniciar la subida. Esta página no ha enviado el archivo ni ha publicado nada.</p>'));
+        }
+        return denied();
+      }
       if(r.method==='GET'&&u.pathname==='/owner/video/media'&&!r.body){
         const d=u.searchParams.get('draftId'),p=u.searchParams.get('planId'),hash=u.searchParams.get('hash');
         if(!this.#preview||!t||!this.#sessions.authenticated(t)||!id(d)||!id(p)||!hex(hash)||

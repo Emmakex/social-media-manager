@@ -52,6 +52,14 @@ export function createVideoUploadApprovalService(d:Readonly<{store:VideoUploadGr
       const hash=uploadApprovalHash(p),csrf=d.sessions.issue(t,{draftId:id,planId:id,hash,expiresAt:p.expiresAt});
       return Object.freeze({...presentation(p),csrf});
     },
+    async previewDescriptor(c:Context,t:string,draftId:string,id:string,hash:string){
+      auth(c,t);if(draftId!==id)deny();
+      const p=assertCurrentUploadPlan(await d.store.readPlan(id),now());
+      const i=await d.resolveIdentity();
+      if(i.accountId!==p.accountId||i.owner!==p.owner||hash!==uploadApprovalHash(p))deny();
+      auth(c,t);
+      return Object.freeze({video:Object.freeze({sha256:p.sha256,byteLength:p.byteLength}),expiresAt:p.expiresAt});
+    },
     async approve(c:Context,t:string,id:string,hash:string,csrf:string,confirm:string,signal:AbortSignal){
       auth(c,t);if(confirm!=='upload-only')deny();
       const p=assertCurrentUploadPlan(await d.store.readPlan(id),now());

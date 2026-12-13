@@ -13,12 +13,12 @@ export function createVideoUploadGrantStore(root:string){
     const s=await lstat(root);
     if(!uid||uid===65534||resolve(root)!==root||await realpath(root)!==root||!s.isDirectory()||s.uid!==uid||(s.mode&0o7777)!==0o700)deny();
   };
-  const path=(id:string,kind:'plan'|'grant')=>{
+  const path=(id:string,kind:'plan'|'grant'|'start'|'result')=>{
     if(!uuid.test(id))deny();
     return join(root,'upload-'+id+'.'+kind+'.json');
   };
   const same=(a:Awaited<ReturnType<typeof lstat>>,b:Awaited<ReturnType<typeof lstat>>)=>a.dev===b.dev&&a.ino===b.ino&&a.uid===b.uid&&a.mode===b.mode&&a.nlink===b.nlink&&a.size===b.size&&a.mtimeMs===b.mtimeMs&&a.ctimeMs===b.ctimeMs;
-  async function read(id:string,kind:'plan'|'grant'){
+  async function read(id:string,kind:'plan'|'grant'|'start'|'result'){
     await dir();const p=path(id,kind),f=await open(p,C.O_RDONLY|C.O_NOFOLLOW|C.O_NONBLOCK);
     try{
       const s=await f.stat();
@@ -32,7 +32,7 @@ export function createVideoUploadGrantStore(root:string){
       return raw;
     }finally{await f.close();}
   }
-  async function insert(id:string,kind:'plan'|'grant',v:unknown){
+  async function insert(id:string,kind:'plan'|'grant'|'start'|'result',v:unknown){
     await dir();const f=await open(path(id,kind),C.O_WRONLY|C.O_CREAT|C.O_EXCL|C.O_NOFOLLOW,0o600);
     try{
       await f.writeFile(JSON.stringify(v)+'\n');await f.sync();
@@ -42,7 +42,33 @@ export function createVideoUploadGrantStore(root:string){
   const readPlan=async(id:string)=>{
     const p=parseVideoUploadPlan(await read(id,'plan'));if(p.planId!==id)deny();return p;
   };
+  // A launch marker is permanent, even if the worker dies before network IO.
+  // The provider attempt journal independently prevents replay of the same original.
+  const optional=async(id:string,kind:'start'|'result')=>{
+    try{return await read(id,kind);}catch(e){if((e as NodeJS.ErrnoException).code==='ENOENT')return null;throw e;}
+  };
   return Object.freeze({
+    async start(p:VideoUploadPlan,hash:string){
+      const current=await readPlan(p.planId);
+      if(uploadApprovalHash(current)!==hash||hash!==uploadApprovalHash(p))deny();
+      await insert(p.planId,'start',{schema:'video-upload-start-v1',planId:p.planId,hash});
+    },
+    async finish(p:VideoUploadPlan,hash:string,state:'available'|'processing'|'stopped'){
+      if(!['available','processing','stopped'].includes(state)||hash!==uploadApprovalHash(p))deny();
+      const marker=await read(p.planId,'start');
+      if(JSON.stringify(marker)!==JSON.stringify({schema:'video-upload-start-v1',planId:p.planId,hash}))deny();
+      await insert(p.planId,'result',{schema:'video-upload-result-v1',planId:p.planId,hash,state});
+    },
+    async jobState(p:VideoUploadPlan){
+      const hash=uploadApprovalHash(p),marker=await optional(p.planId,'start'),result=await optional(p.planId,'result');
+      if(!marker){if(result)deny();return 'not-started' as const;}
+      if(JSON.stringify(marker)!==JSON.stringify({schema:'video-upload-start-v1',planId:p.planId,hash}))deny();
+      if(!result)return 'started' as const;
+      const r=result as Record<string,unknown>;
+      if(r.schema!=='video-upload-result-v1'||r.planId!==p.planId||r.hash!==hash||
+        Object.keys(r).length!==4||!['available','processing','stopped'].includes(String(r.state)))deny();
+      return r.state as 'available'|'processing'|'stopped';
+    },
     async createPlan(v:VideoUploadPlan){const p=parseVideoUploadPlan(v);await insert(p.planId,'plan',p);},
     readPlan,
     async recordGrant(v:VideoUploadGrant){
