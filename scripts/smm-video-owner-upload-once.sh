@@ -75,6 +75,7 @@ git -C "$repo" show "$rev:scripts/smm-video-owner-handoff.py" | sudo cmp -s - "$
 printf '%s\n' '{"type":"module"}' | sudo tee "$lab/app/package.json" >/dev/null
 sudo chmod 0444 "$lab/app/package.json"
 stage=local-handoff-and-owner-review
+db_before="$(sudo sha256sum "$state/video-jobs.sqlite" "$state/video-intake-admissions.sqlite")"
 # Keep the real broker lock for the entire handoff/use. The root helper never
 # opens the owner's credential vault. The owner runtime never sees broker paths.
 # Timeout bounds the temporary copy lifetime and interactive approval window.
@@ -87,6 +88,8 @@ sudo /usr/bin/flock -n -E 75 "$lock" /usr/bin/bash -c '
     "$node" --experimental-strip-types "$lab/app/src/runtime/video-owner-upload-cli.ts" "$mode" "$lab/source"
 ' smm-video-owner "$lab" "$sha" "$bytes" "$mode" "$node"
 stage=verify-original
+[[ "$(sudo sha256sum "$state/video-jobs.sqlite" "$state/video-intake-admissions.sqlite")" == "$db_before" ]]
+echo VIDEO_PRODUCTION_JOURNALS_UNCHANGED
 [[ "$(systemctl --user show "$svc" -p MainPID --value)" == "$pid" ]]
 [[ "$(sudo sha256sum "$state/input/source.mp4" | cut -d' ' -f1)" == "$sha" ]]
 echo VIDEO_OWNER_ORIGINAL_UNCHANGED
