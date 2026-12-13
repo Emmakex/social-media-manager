@@ -40,7 +40,7 @@ test('review wrapper syntax, pinned local source and owner boundary', {skip:proc
   assert.equal(r.status,0,r.stderr);
   const s=readFileSync(path,'utf8');
   assert.match(s,/review-only/);
-  assert.match(s,/runuser -u ubuntu/);
+  assert.match(s,/runuser --pty -u ubuntu/);
   assert.match(s,/flock -n -E 75/);
   assert.match(s,/149254193/);
   assert.match(s,/NO_PUBLICATION/);
@@ -72,7 +72,7 @@ test('operator approval survives a real controlling terminal and foreground time
   const script=readFileSync(fileURLToPath(new URL('../scripts/smm-video-owner-upload-once.sh',import.meta.url)),'utf8');
   assert.match(script,/\/usr\/bin\/timeout --foreground --signal=TERM --kill-after=5s 930s/);
   const py=String.raw`
-import os,pty,select,shlex,signal,sys,time
+import os,pty,select,shlex,signal,sys,time,pwd,subprocess,tempfile
 node=sys.argv[1]
 js="import {createInterface} from 'node:readline/promises'; console.log('REVIEW_FIXTURE'); const r=createInterface({input:process.stdin,output:process.stdout}); const answer=await r.question('APPROVAL_FIXTURE: '); r.close(); if(answer!=='APPROVE FIXTURE')process.exit(9); console.log('APPROVAL_READ_OK');"
 pid,fd=pty.fork()
