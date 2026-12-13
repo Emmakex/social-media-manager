@@ -1,0 +1,76 @@
+// Copyright (c) 2026 Eduardo Yauri. All rights reserved.
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { mkdtemp,realpath,mkdir,open,chmod,rm,writeFile,readFile } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { createHash } from 'node:crypto';
+import { openVideoJobJournalCandidate } from '../src/runtime/video-job-journal.ts';
+import { inspectValidatedVideoRangesCandidate } from '../src/runtime/video-validated-ranges.ts';
+const now=()=>2000;
+const partSize=4*1024*1024;
+async function fixture(length:number,validated:boolean,fn:(root:string,identity:{sha256:string;byteLength:number},init:unknown)=>Promise<void>){
+  const root=await mkdtemp(join(await realpath(tmpdir()),'smm-vrange-'));
+  try{
+    await mkdir(join(root,'input'),{mode:0o700});
+    const path=join(root,'input/source.mp4');
+    const f=await open(path,'wx',0o600);const h=createHash('sha256');
+    try{
+      for(let pos=0;pos<length;pos+=65536){
+        const b=Buffer.alloc(Math.min(65536,length-pos),Math.floor(pos/65536)%251);
+        await f.writeFile(b);h.update(b);
+      }
+    }finally{await f.close();}
+    await chmod(path,0o444);
+    const identity={sha256:h.digest('hex'),byteLength:length};
+    const j=await openVideoJobJournalCandidate(root,now);
+    try{
+      const q=j.submit(identity.sha256,length);
+      if(validated){const claim=j.claim(q.jobId);j.complete(q.jobId,claim.claimToken,{
+        version:1,jobId:q.jobId,...identity,decoderVerified:true,publicationEnabled:false,
+        width:1080,height:1920,duration:243,fps:24,videoCodec:'h264',audioCodec:'aac',channels:2,sampleRate:48000
+      });}
+    }finally{j.close();}
+    const parts=[];
+    for(let start=0;start<length;start+=partSize)parts.push({firstByte:start,lastByte:Math.min(length,start+partSize)-1,
+      uploadUrl:'https://www.linkedin.com/dms-uploads/synthetic/uploadedVideo/'+parts.length+'?fixture=1'});
+    const init={value:{video:'urn:li:video:synthetic',uploadUrlsExpireAt:100000,uploadToken:'',uploadInstructions:parts}};
+    await fn(root,identity,init);
+  }finally{await rm(root,{recursive:true,force:true});}
+}
+test('exact 149 MB validated file yields ordered bounded ranges and original aggregate digest without journal mutation',async()=>{
+  await fixture(149254193,true,async(root,identity,init)=>{
+    const before=await readFile(join(root,'video-jobs.sqlite'));
+    let offset=0,index=0;const h=createHash('sha256');
+    const r=await inspectValidatedVideoRangesCandidate(root,identity,init,async p=>{
+      assert.equal(p.index,index++);assert.equal(p.firstByte,offset);
+      assert.equal(p.lastByte,p.firstByte+p.bytes.length-1);
+      assert.ok(p.bytes.length<=partSize);
+      assert.equal(p.sha256,createHash('sha256').update(p.bytes).digest('hex'));
+      offset+=p.bytes.length;h.update(p.bytes);
+    },now);
+    assert.deepEqual(r,{byteLength:149254193,parts:36,digestVerified:true,contractOnly:true,publicationEnabled:false});
+    assert.equal(offset,identity.byteLength);assert.equal(h.digest('hex'),identity.sha256);
+    assert.deepEqual(await readFile(join(root,'video-jobs.sqlite')),before);
+  });
+});
+test('reject unvalidated job, wrong digest, recovery marker and source change before more ranges',async()=>{
+  await fixture(100,true,async(root,identity,init)=>{
+    let calls=0;
+    await assert.rejects(inspectValidatedVideoRangesCandidate(root,{...identity,sha256:'a'.repeat(64)},init,async()=>{calls++;},now));
+    await writeFile(join(root,'video-intake-pending'),'');
+    await assert.rejects(inspectValidatedVideoRangesCandidate(root,identity,init,async()=>{calls++;},now));
+    assert.equal(calls,0);
+  });
+  await fixture(100,false,async(root,identity,init)=>{
+    await assert.rejects(inspectValidatedVideoRangesCandidate(root,identity,init,async()=>{throw Error('must not consume');},now));
+  });
+  await fixture(partSize+100,true,async(root,identity,init)=>{
+    let calls=0;
+    await assert.rejects(inspectValidatedVideoRangesCandidate(root,identity,init,async()=>{
+      calls++;
+      await chmod(join(root,'input/source.mp4'),0o600);
+    },now));
+    assert.equal(calls,1);
+  });
+});
