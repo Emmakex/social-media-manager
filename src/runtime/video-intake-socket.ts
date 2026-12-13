@@ -1,0 +1,108 @@
+// Copyright (c) 2026 Eduardo Yauri. All rights reserved.
+// Offline one-shot socket rehearsal. The approved identity is injected by a
+// trusted operator, never learned from the wire. No production listener.
+import { createServer,type Socket } from 'node:net';
+import { lstat,realpath,chmod } from 'node:fs/promises';
+import { join,resolve } from 'node:path';
+import { acceptVideoIntakeCandidate } from './video-intake-handler.ts';
+import { decodeVideoWorkerMessage,VIDEO_WORKER_MESSAGE_MAX } from './video-worker-contract.ts';
+import { encodeVideoIntakeHeaderCandidate,parseVideoIntakeHeaderCandidate } from './video-intake-frame.ts';
+import { createConnection } from 'node:net';
+import { once } from 'node:events';
+type Approved=Readonly<{sha256:string;byteLength:number}>;
+type Check=()=>Promise<void>;
+function deny():never{throw Error('video intake socket unavailable');}
+const NAME='video-intake.sock';
+async function endpoint(root:string){
+  const d=await lstat(root);
+  if(resolve(root)!==root||await realpath(root)!==root||!d.isDirectory()||d.uid!==process.getuid?.()||(d.mode&0o7777)!==0o700)deny();
+  const path=join(root,NAME);
+  if(Buffer.byteLength(path)>100)deny();
+  return path;
+}
+async function checkSocket(path:string){
+  const s=await lstat(path);
+  if(!s.isSocket()||s.uid!==process.getuid?.()||(s.mode&0o7777)!==0o600)deny();
+}
+const reply=Object.freeze({version:1,state:'queued',decoderVerified:false,publicationEnabled:false});
+function parseReply(raw:unknown){
+  if(JSON.stringify(raw)!==JSON.stringify(reply))deny();return reply;
+}
+// Use a read-only facade, so the intake handler destroying its input never
+// implicitly closes the accepted socket before its response is written.
+import { Readable } from 'node:stream';
+export async function startVideoIntakeSocketCandidate(socketRoot:string,stateRoot:string,approved:Approved,
+  authorize:Check,checkStorage:Check,limits={totalMs:120_000,idleMs:10_000}){
+  if(!Number.isSafeInteger(limits.totalMs)||limits.totalMs<1||limits.totalMs>120_000||
+     !Number.isSafeInteger(limits.idleMs)||limits.idleMs<1||limits.idleMs>10_000)deny();
+  const path=await endpoint(socketRoot);
+  const immutable=Object.freeze({sha256:approved.sha256,byteLength:approved.byteLength});
+  parseVideoIntakeHeaderCandidate({version:1,operation:'receive',...immutable});
+  let claimed=false,closing=false,task:Promise<void>|undefined;
+  const sockets=new Set<Socket>();
+  const server=createServer({allowHalfOpen:true},socket=>{
+    socket.on('error',()=>{});
+    if(closing||claimed){socket.destroy();return;}
+    claimed=true;sockets.add(socket);
+    const controller=new AbortController();
+    const abort=()=>{controller.abort();socket.destroy();};
+    const timer=setTimeout(abort,limits.totalMs);
+    socket.setTimeout(limits.idleMs,abort);
+    socket.once('close',()=>{controller.abort();sockets.delete(socket);});
+    // A separate readable facade preserves the half-open write side after EOF.
+    const input=Readable.from((async function*(){for await(const chunk of socket)yield chunk;})(),{objectMode:false});
+    // Cancellation must also wake an iterator waiting for a stalled peer.
+    controller.signal.addEventListener('abort',()=>input.destroy(),{once:true});
+    task=(async()=>{
+      try{
+        await acceptVideoIntakeCandidate(stateRoot,input,immutable,authorize,checkStorage,controller.signal);
+        if(controller.signal.aborted||socket.destroyed)deny();
+        await new Promise<void>((ok,fail)=>{
+          socket.once('close',()=>fail(Error('closed')));
+          socket.end(JSON.stringify(reply),ok);
+        });
+      }catch{socket.destroy();}
+      finally{clearTimeout(timer);socket.setTimeout(0);input.destroy();}
+    })();
+  });
+  await new Promise<void>((ok,fail)=>{server.once('error',fail);server.listen(path,()=>{server.off('error',fail);ok();});});
+  server.on('error',()=>{closing=true;for(const s of sockets)s.destroy();});
+  try{await chmod(path,0o600);await checkSocket(path);}
+  catch{await new Promise<void>(ok=>server.close(()=>ok()));deny();}
+  return Object.freeze({async close(){
+    closing=true;for(const s of sockets)s.destroy();
+    await new Promise<void>(ok=>server.close(()=>ok()));await task;
+  }});
+}
+export async function sendVideoIntakeSocketCandidate(socketRoot:string,approved:Approved,body:AsyncIterable<Uint8Array>){
+  const header=parseVideoIntakeHeaderCandidate({version:1,operation:'receive',...approved});
+  const path=await endpoint(socketRoot);await checkSocket(path);
+  const socket=createConnection({path,allowHalfOpen:true});
+  socket.on('error',()=>{});
+  const timer=setTimeout(()=>socket.destroy(),120_000);
+  socket.setTimeout(10_000,()=>socket.destroy());
+  try{
+    await once(socket,'connect');
+    const response=(async()=>{
+      const chunks:Buffer[]=[];let n=0;
+      for await(const b of socket){n+=b.length;if(n>VIDEO_WORKER_MESSAGE_MAX)deny();chunks.push(Buffer.from(b));}
+      return parseReply(decodeVideoWorkerMessage(Buffer.concat(chunks,n)));
+    })();
+    // Observe rejection immediately even while the sender is backpressured.
+    response.catch(()=>{socket.destroy();});
+    async function write(b:Uint8Array){
+      if(socket.destroyed)deny();
+      await new Promise<void>((ok,fail)=>socket.write(b,e=>e?fail(e):ok()));
+    }
+    await write(encodeVideoIntakeHeaderCandidate(header));
+    let n=0;
+    for await(const b of body){
+      if(!(b instanceof Uint8Array)||b.byteLength>header.byteLength-n)deny();
+      for(let off=0;off<b.length;off+=64*1024)await write(b.subarray(off,off+64*1024));
+      n+=b.byteLength;
+    }
+    if(n!==header.byteLength)deny();
+    socket.end();
+    return await response;
+  }catch{deny();}finally{clearTimeout(timer);socket.destroy();}
+}
