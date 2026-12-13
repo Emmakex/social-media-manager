@@ -182,6 +182,7 @@ now=int(time.time()*1000)
 a=dict(version=1,purpose='receive-only',approvalId=secrets.token_hex(32),sha256=hashlib.sha256(b).hexdigest(),byteLength=len(b),issuedAt=now,expiresAt=now+120000)
 fd=os.open(sys.argv[1],os.O_WRONLY|os.O_CREAT|os.O_EXCL|os.O_NOFOLLOW,0o444)
 with os.fdopen(fd,'w') as f:
+    os.fchmod(f.fileno(),0o444)
     json.dump(a,f,separators=(',',':'));f.flush();os.fsync(f.fileno())
 PY
 stage=synthetic-intake
