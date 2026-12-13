@@ -12,7 +12,7 @@ digest="$1"; bytes="$2"; host="$3"
 repo="$(git rev-parse --show-toplevel)"
 rev="$(git -C "$repo" rev-parse HEAD)"
 gateway=e1743135d515e4435d5ec2bccee676bb1754d23c
-worker=e1743135d515e4435d5ec2bccee676bb1754d23c
+worker=9e21635468dfa762b369f951fc327d7d3ef9b43f
 status_rev=549c1793d2ab106044066c6beceb9449c478c1d0
 svc=smm-public-connection.service
 account=smm-video-broker
