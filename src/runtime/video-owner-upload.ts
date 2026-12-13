@@ -4,13 +4,13 @@
 import { createHash } from 'node:crypto';
 import { lstat,realpath } from 'node:fs/promises';
 import { join,resolve } from 'node:path';
-import { readOwnerEnrollment } from './linkedin-enrollment-reader.ts';
-import { verifyLinkedInMember } from './linkedin-identity.ts';
-import { verifyValidatedVideoSourceCandidate } from '../runtime/video-validated-ranges.ts';
-import { claimVideoUploadAttemptCandidate } from '../runtime/video-upload-attempt-journal.ts';
-import { createVideoUploadSequenceCandidate,videoUploadReviewHashCandidate } from './linkedin-video-upload-sequence.ts';
-import { createVideoIdentityHttpsTransportCandidate,createVideoUploadHttpsTransportCandidate } from './linkedin-video-upload-https.ts';
-import { VIDEO_VERSION } from './linkedin-rest-video-contract.ts';
+import { readOwnerEnrollment } from '../providers/linkedin-enrollment-reader.ts';
+import { verifyLinkedInMember } from '../providers/linkedin-identity.ts';
+import { verifyValidatedVideoSourceCandidate } from './video-validated-ranges.ts';
+import { claimVideoUploadAttemptCandidate } from './video-upload-attempt-journal.ts';
+import { createVideoUploadSequenceCandidate,videoUploadReviewHashCandidate } from '../providers/linkedin-video-upload-sequence.ts';
+import { createVideoIdentityHttpsTransportCandidate,createVideoUploadHttpsTransportCandidate } from '../providers/linkedin-video-upload-https.ts';
+import { VIDEO_VERSION } from '../providers/linkedin-rest-video-contract.ts';
 type Input=Readonly<{ownerRoot:string;sourceRoot:string;sha256:string;byteLength:number;expiresAt:number}>;
 function deny():never{throw Error('owner video upload unavailable');}
 async function privateDir(p:string){
