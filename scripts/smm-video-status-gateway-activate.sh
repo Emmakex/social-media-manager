@@ -14,7 +14,7 @@ old=88ad51737dc04263b683021c3ebe28c6b3c507cc
 new=9fcfe1a11d1d89feeeba820134f79d5d7d52d512
 status_rev=9af0f8dfd4382c1c472f3adc9dc2b55a6852be3e
 svc=smm-public-connection.service
-drop="$HOME/.config/systemd/user/$svc.d/zzzz-video-status.conf"
+drop=""
 stage=lock-open
 exec 9>"$HOME/.smm-video-status-activation.lock"
 stage=lock-acquire
@@ -31,8 +31,31 @@ stage=status-revision
 [[ "$(cat /opt/smm-video-decoder/status/revision)" == "$status_rev" ]]
 stage=status-socket
 [[ "$(stat -c '%u:%a:%F' /run/smm-video-status.sock)" == "$(id -u):600:socket" ]]
-stage=override-absent
+# Choose an override after every effective drop-in, in an already loaded,
+# service-specific user directory. Never replace or edit an existing drop-in.
+stage=drop-in-precedence
+original_dropins="$(systemctl --user show "$svc" -p DropInPaths --value)"
+[[ -n "$original_dropins" ]]
+read -r -a existing_dropins <<< "$original_dropins"
+last_name=""
+drop_dir=""
+for existing in "${existing_dropins[@]}"; do
+  [[ "$existing" =~ ^/[A-Za-z0-9_./-]+\.conf$ ]]
+  name="$(basename "$existing")"
+  if [[ "$name" > "$last_name" ]]; then last_name="$name"; fi
+  parent="$(dirname "$existing")"
+  if [[ "$parent" == "$HOME/"* && "$parent" == */"$svc.d" &&
+        -d "$parent" && -w "$parent" && "$(realpath -e "$parent")" == "$parent" ]]; then
+    [[ -z "$drop_dir" || "$drop_dir" == "$parent" ]] || { echo VIDEO_STATUS_MULTIPLE_USER_DROPIN_DIRS >&2; exit 1; }
+    drop_dir="$parent"
+  fi
+done
+[[ -n "$drop_dir" && -n "$last_name" && "${#last_name}" -lt 200 ]]
+drop="$drop_dir/$last_name.video-status.conf"
+[[ "$(basename "$drop")" > "$last_name" ]]
 [[ ! -e "$drop" && ! -L "$drop" ]]
+printf 'VIDEO_STATUS_DROPIN_AFTER=%s\n' "$last_name"
+echo VIDEO_STATUS_DROPIN_PRECEDENCE_PLAN_OK
 stage=gateway-pid-read
 pid="$(systemctl --user show "$svc" -p MainPID --value)"
 stage=gateway-pid
@@ -167,8 +190,11 @@ stage=baseline-anonymous
 stage=baseline-process-continuity
 [[ "$(systemctl --user show "$svc" -p MainPID --value)" == "$pid" ]]
 [[ "/proc/$pid/exe" -ef "$node" && "$(sha256sum "$node" | cut -d' ' -f1)" == "$node_digest" ]]
-mkdir -p "$(dirname "$drop")"
+stage=drop-in-continuity
+[[ "$(systemctl --user show "$svc" -p DropInPaths --value)" == "$original_dropins" ]]
 [[ ! -e "$drop" && ! -L "$drop" ]]
+printf '%s\n' "$base" > "$state/previous-working-directory"
+printf '%s\n' "$pid" > "$state/previous-pid"
 cat > "$state/expected.conf" <<EOF
 [Service]
 WorkingDirectory=$release
@@ -187,9 +213,16 @@ if [[ ! -e "$drop" ]]; then exit 0; fi
 cmp -s "$state/expected.conf" "$drop" || { echo VIDEO_STATUS_ROLLBACK_CONFLICT >&2; exit 1; }
 rm -- "$drop"
 systemctl --user daemon-reload
-systemctl --user restart "$svc"
-systemctl --user is-active --quiet "$svc"
-echo VIDEO_STATUS_GATEWAY_ROLLED_BACK
+[[ "$(systemctl --user show "$svc" -p WorkingDirectory --value)" == "$(cat "$state/previous-working-directory")" ]]
+if [[ -f "$state/restart-requested" ]]; then
+  systemctl --user restart "$svc"
+  systemctl --user is-active --quiet "$svc"
+  echo VIDEO_STATUS_GATEWAY_ROLLED_BACK
+else
+  [[ "$(systemctl --user show "$svc" -p MainPID --value)" == "$(cat "$state/previous-pid")" ]]
+  systemctl --user is-active --quiet "$svc"
+  echo VIDEO_STATUS_OVERRIDE_ROLLED_BACK_NO_RESTART
+fi
 ROLLBACK
 bash -n "$state/rollback.sh"
 unit="smm-video-status-rollback-$(date +%s)-$$"
@@ -221,9 +254,21 @@ stage=install-override
 changed=1
 stage=reload-unit
 systemctl --user daemon-reload
+stage=effective-drop-in
+effective_dropins="$(systemctl --user show "$svc" -p DropInPaths --value)"
+read -r -a loaded_dropins <<< "$effective_dropins"
+expected_loaded="$(printf '%s\n' "${existing_dropins[@]}" "$drop" | LC_ALL=C sort)"
+actual_loaded="$(printf '%s\n' "${loaded_dropins[@]}" | LC_ALL=C sort)"
+[[ "$actual_loaded" == "$expected_loaded" ]]
 stage=effective-working-directory
 [[ "$(systemctl --user show "$svc" -p WorkingDirectory --value)" == "$release" ]]
+stage=effective-execstart
+effective_exec="$(systemctl --user show "$svc" -p ExecStart --value)"
+expected_argv="$node --experimental-strip-types $release/src/runtime/public-connection.ts ${argv[3]} ${argv[4]} --multimedia-video-status"
+[[ "$effective_exec" == "{ path=$node ; argv[]=$expected_argv ;"* ]]
+echo VIDEO_STATUS_EFFECTIVE_OVERRIDE_VERIFIED
 stage=restart-gateway
+touch "$state/restart-requested"
 systemctl --user restart "$svc"
 stage=wait-for-gateway
 ready=0
