@@ -34,9 +34,10 @@ test('fatal read fails without replay; abort interrupts transient-read delay',as
 test('actual nonblocking Unix descriptor: fs stream rejects delayed data; adapter receives all bytes and preserves response side',{skip:process.platform!=='linux'},()=>{
   const moduleUrl=new URL('../src/runtime/video-socket-input.ts',import.meta.url).href;
   const block=Buffer.alloc(65536,37),hash=createHash('sha256');
-  for(let i=0;i<128;i++)hash.update(block);
+  const total=149254193;
+  for(let i=0;i<total;i+=block.length)hash.update(block.subarray(0,Math.min(block.length,total-i)));
   const expected=hash.digest('hex');
-  const old="import {createReadStream} from 'node:fs'; const s=createReadStream('',{fd:0,autoClose:false}); s.on('error',e=>{console.error(e.code);process.exitCode=9;}); s.resume();";
+  const old="import {createReadStream} from 'node:fs'; const s=createReadStream('',{fd:0,autoClose:false});let n=0;s.on('data',b=>n+=b.length);s.on('error',e=>{console.error(e.code,n);process.exitCode=9;});";
   const next="import {createHash} from 'node:crypto';import {createVideoSocketInputCandidate} from "+JSON.stringify(moduleUrl)+";const a=createVideoSocketInputCandidate(new AbortController().signal);let n=0;const h=createHash('sha256');for await(const b of a.input){n+=b.length;h.update(b);}process.stdout.write(JSON.stringify({n,sha:h.digest('hex'),retries:a.diagnostics().transientReads}));";
   const py=String.raw`
 import json,socket,subprocess,sys,time
@@ -44,6 +45,7 @@ node,old,new,expected=sys.argv[1:]
 def run(js,good):
     a,b=socket.socketpair()
     b.setblocking(False)
+    if not good:a.sendall(b'\x25'*65536)
     p=subprocess.Popen([node,'--experimental-strip-types','--input-type=module','-e',js],stdin=b,stdout=b,stderr=subprocess.PIPE)
     b.close()
     a.settimeout(20)
@@ -51,12 +53,13 @@ def run(js,good):
         # Force an actual interval with no bytes available, not an all-buffered fixture.
         if not good:
             _,err=p.communicate(timeout=10)
-            assert p.returncode==9 and b'EAGAIN' in err, (p.returncode,err)
+            assert p.returncode==9 and b'EAGAIN 65536' in err, (p.returncode,err)
             return
         time.sleep(.25)
-        for i in range(128):
-            a.sendall(b'\x25'*65536)
-            if i%4==0:time.sleep(.012)
+        total=149254193
+        for i,pos in enumerate(range(0,total,65536)):
+            a.sendall(b'\x25'*min(65536,total-pos))
+            if i%16==0:time.sleep(.012)
         a.shutdown(socket.SHUT_WR)
         raw=b''
         while True:
@@ -67,7 +70,7 @@ def run(js,good):
         _,err=p.communicate(timeout=10)
         assert p.returncode==0,err
         r=json.loads(raw)
-        assert r['n']==8388608 and r['sha']==expected and r['retries']>0,r
+        assert r['n']==149254193 and r['sha']==expected and r['retries']>0,r
     finally:
         a.close()
         if p.poll() is None:p.kill();p.wait()
