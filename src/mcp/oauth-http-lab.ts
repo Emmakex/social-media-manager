@@ -8,6 +8,8 @@ import type { LinkedInDraftService } from '../service/linkedin-drafts.ts';
 import type { LinkedInApprovalService } from '../service/linkedin-approval.ts';
 import type { ByteProbe } from '../service/chatgpt-byte-probe.ts';
 import { registerVideoStatusTool,type VideoStatusReader } from './video-status-tool.ts';
+import { registerVideoIntakeTool } from './video-intake-tool.ts';
+import type { VideoIntakeExecutor } from '../service/video-intake-executor.ts';
 import { registerVideoReferenceProbe } from './video-reference-probe.ts';
 import { registerChatGPTFileProbe } from './chatgpt-file-probe.ts';
 import { registerMediaIngestionTool } from './media-ingestion-tool.ts';
@@ -35,12 +37,13 @@ async function parse(req:IncomingMessage){
   return JSON.parse(Buffer.concat(chunks).toString('utf8')) as unknown;
 }
 const permitted=new Set(['initialize','notifications/initialized','ping','tools/list','tools/call']);
-export async function startOAuthHttpLab(service:PublicationService,policy:McpResourcePolicy,options:Readonly<{port?:number;draftOnly?:boolean;connectionOnly?:boolean;fileProbe?:boolean;videoReferenceProbe?:boolean;videoStatus?:VideoStatusReader;byteProbe?:ByteProbe;linkedInDrafts?:LinkedInDraftService;linkedInExecution?:LinkedInApprovalService;mediaIngestion?:Pick<Awaited<ReturnType<typeof createMediaPipeline>>,'ingest'>;integratedMedia?:Pick<Awaited<ReturnType<typeof createUnifiedImageComposition>>,'register'>}>={}){
+export async function startOAuthHttpLab(service:PublicationService,policy:McpResourcePolicy,options:Readonly<{port?:number;draftOnly?:boolean;connectionOnly?:boolean;fileProbe?:boolean;videoReferenceProbe?:boolean;videoStatus?:VideoStatusReader;videoIntake?:VideoIntakeExecutor;byteProbe?:ByteProbe;linkedInDrafts?:LinkedInDraftService;linkedInExecution?:LinkedInApprovalService;mediaIngestion?:Pick<Awaited<ReturnType<typeof createMediaPipeline>>,'ingest'>;integratedMedia?:Pick<Awaited<ReturnType<typeof createUnifiedImageComposition>>,'register'>}>={}){
   const port=options.port??0;
   if(!Number.isInteger(port)||port<0||port>65535)throw Error('invalid port');
   const draftOnly=options.draftOnly===true;
   const connectionOnly=options.connectionOnly===true;
   const fileProbe=options.fileProbe===true;
+  if(Boolean(options.videoIntake)!==policy.videoIntake||(options.videoIntake&&!options.videoStatus))throw Error('video intake mode mismatch');
   if(Boolean(options.videoStatus)!==policy.videoStatus||(options.videoStatus&&!options.videoReferenceProbe))throw Error('video status mode mismatch');
   if(Boolean(options.videoReferenceProbe)!==policy.videoReferenceProbe||(options.videoReferenceProbe&&!options.integratedMedia))throw Error('video reference probe mode mismatch');
   if(Boolean(options.integratedMedia)!==policy.integratedMedia||(options.integratedMedia&&(!options.linkedInExecution||options.mediaIngestion||fileProbe)))throw Error('integrated multimedia mode mismatch');
@@ -109,6 +112,16 @@ export async function startOAuthHttpLab(service:PublicationService,policy:McpRes
         if(!fresh.ok||res.destroyed||req.aborted)throw Error('forbidden');
         return fresh;
       },options.videoStatus);
+      if(options.videoIntake){
+        const cancellation=new AbortController();
+        res.once('close',()=>cancellation.abort());
+        registerVideoIntakeTool(mcp,async()=>{
+          if(res.destroyed||req.aborted||cancellation.signal.aborted)throw Error('request closed');
+          const fresh=await policy.authorize(req.headers.authorization,'social_ingest_video');
+          if(!fresh.ok||res.destroyed||req.aborted||cancellation.signal.aborted)throw Error('forbidden');
+          return fresh;
+        },options.videoIntake,cancellation.signal);
+      }
       if(options.mediaIngestion)registerMediaIngestionTool(mcp,bindMediaRequest(policy,req.headers.authorization,options.mediaIngestion),async()=>{
         const fresh=await policy.authorize(req.headers.authorization,MEDIA_TOOL);
         if(fresh.ok)return null;
