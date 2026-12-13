@@ -24,7 +24,7 @@ export function encodeVideoIntakeHeaderCandidate(v:VideoIntakeHeader){
 // Do not use on a live socket without an external bounded deadline.
 export async function readVideoIntakeFrameCandidate(input:Readable){
   const iterator=input[Symbol.asyncIterator]();
-  let remainder=Buffer.alloc(0),ended=false,used=false;
+  let remainder:Buffer=Buffer.alloc(0),ended=false,used=false;
   async function next(){
     const r=await iterator.next();
     if(r.done){ended=true;return Buffer.alloc(0);}
