@@ -143,7 +143,7 @@ export async function startPublicConnection(dir:string,caPath:string,port=18081,
     });
   });
   const policy=new McpResourcePolicy({resource,issuer},{introspect,
-    resolveBinding:async(i,s)=>i===issuer&&s===cfg.subject?{actorId:cfg.actorId,workspaceId:cfg.workspaceId,enabled:true}:null,connectionOnly,draftOnly:!publishing,fileProbe,byteProbe:fileProbe,mediaOnly,retainedMediaCompatibility:compatibility,linkedInDraftOnly:mode==='drafts',linkedInPublication:publishing,integratedMedia,videoReferenceProbe,videoStatus,videoIntake});
+    resolveBinding:async(i,s)=>i===issuer&&s===cfg.subject?{actorId:cfg.actorId,workspaceId:cfg.workspaceId,enabled:true}:null,connectionOnly,draftOnly:!publishing,fileProbe,byteProbe:fileProbe,mediaOnly,retainedMediaCompatibility:compatibility,linkedInDraftOnly:mode==='drafts',linkedInPublication:publishing,integratedMedia,videoReferenceProbe,videoStatus,videoIntake,videoReview});
   const forbidden=new Proxy({} as PublicationService,{get(){throw Error('publication service inaccessible');}});
   // Status and draft modes never load provider credentials.
   const draftConfig=!connectionOnly?await readDraftConnectionConfig(dir):undefined;
@@ -209,7 +209,7 @@ export async function startPublicConnection(dir:string,caPath:string,port=18081,
       videoDb=await connectUnifiedVideoMongo(config.database);
       videoModule=createInstalledOwnerVideoReviewComposition({...videoDb,sessions:ownerSessions,resolveAccount});
     }
-    inner=await startOAuthHttpLab(forbidden,policy,{connectionOnly,draftOnly:!publishing,fileProbe,byteProbe,linkedInDrafts,linkedInExecution:execution,mediaIngestion:mediaRuntime,integratedMedia:imageModule,videoReferenceProbe,videoStatus:videoStatus?requestInstalledVideoStatusCandidate:undefined,videoIntake:videoIntake?createVideoIntakeExecutorCandidate(dir):undefined});
+    inner=await startOAuthHttpLab(forbidden,policy,{connectionOnly,draftOnly:!publishing,fileProbe,byteProbe,linkedInDrafts,linkedInExecution:execution,mediaIngestion:mediaRuntime,integratedMedia:imageModule,videoReferenceProbe,videoStatus:videoStatus?requestInstalledVideoStatusCandidate:undefined,videoIntake:videoIntake?createVideoIntakeExecutorCandidate(dir):undefined,videoDraft:videoModule?.createDraft});
   }catch(e){try{await closeModule();}finally{try{await mediaRuntime?.close();}finally{try{await reviewDb?.close();}finally{await db?.close();}}}throw e;}
   let active=0;
   const server=createServer({requestTimeout:10000,maxHeaderSize:16384},(req,res)=>{

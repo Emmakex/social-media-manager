@@ -32,6 +32,7 @@ type Dependencies = {
   videoReferenceProbe?:boolean;
   videoStatus?:boolean;
   videoIntake?:boolean;
+  videoReview?:boolean;
 };
 type Failure = {ok:false;status:401|403;challenge:string};
 type Success = {ok:true;context:Context;scopes:readonly string[];compatibilityOnly?:true};
@@ -52,6 +53,7 @@ export class McpResourcePolicy {
     const u=httpsUrl(cfg.resource);
     httpsUrl(cfg.issuer);
     if(u.pathname!=='/mcp')throw Error('expected /mcp resource');
+    if(deps.videoReview===true&&!deps.videoIntake)throw Error('video review requires intake mode');
     if(deps.videoIntake===true&&!deps.videoStatus)throw Error('video intake requires video status mode');
     if(deps.videoStatus===true&&(!deps.videoReferenceProbe||!deps.integratedMedia))throw Error('video status requires video reference mode');
     if(deps.videoReferenceProbe===true&&deps.integratedMedia!==true)throw Error('video reference probe requires integrated multimedia');
@@ -66,6 +68,7 @@ export class McpResourcePolicy {
     this.#deps=deps;
     this.#metadataUrl=u.origin+'/.well-known/oauth-protected-resource/mcp';
   }
+  get videoReview(){return this.#deps.videoReview===true;}
   get videoIntake(){return this.#deps.videoIntake===true;}
   get videoStatus(){return this.#deps.videoStatus===true;}
   get videoReferenceProbe(){return this.#deps.videoReferenceProbe===true;}
@@ -93,14 +96,15 @@ export class McpResourcePolicy {
     if(this.linkedInDraftOnly&&tool!==undefined&&!['social_create_draft','social_preview_post'].includes(tool)&&!(this.#deps.retainedMediaCompatibility&&tool==='social_get_status'))return this.#deny(403);
     const videoProbeTool=(this.videoReferenceProbe&&tool==='social_check_video_reference')||(this.videoStatus&&tool==='social_get_video_status');
     const videoIntakeTool=this.videoIntake&&tool==='social_ingest_video';
+    const videoDraftTool=this.videoReview&&tool==='social_create_video_draft';
     const imageTool=this.integratedMedia&&tool!==undefined&&Object.hasOwn(multimediaToolScopes,tool);
-    if(this.linkedInPublication&&!imageTool&&!videoProbeTool&&!videoIntakeTool&&tool!==undefined&&!['social_create_draft','social_preview_post','social_apply_publish','social_get_receipt'].includes(tool)&&!(this.#deps.retainedMediaCompatibility&&tool==='social_get_status'))return this.#deny(403);
+    if(this.linkedInPublication&&!imageTool&&!videoProbeTool&&!videoIntakeTool&&!videoDraftTool&&tool!==undefined&&!['social_create_draft','social_preview_post','social_apply_publish','social_get_receipt'].includes(tool)&&!(this.#deps.retainedMediaCompatibility&&tool==='social_get_status'))return this.#deny(403);
     if(tool==='social_apply_publish'&&this.#deps.draftOnly)return this.#deny(403);
     if(this.#deps.connectionOnly){
       if(this.mediaOnly){if(!allowedMediaTool(tool))return this.#deny(403);}
       else if(tool!==undefined&&tool!=='social_get_status'&&!(this.fileProbe&&tool==='social_check_image_reference')&&!(this.byteProbe&&tool==='social_check_image_bytes'))return this.#deny(403);
-    }else if(!imageTool&&!videoProbeTool&&!videoIntakeTool&&tool!==undefined&&!Object.hasOwn(toolScopes,tool)&&!(this.#deps.retainedMediaCompatibility&&tool==='social_get_status'))return this.#deny(403);
-    const required:Scope|undefined=videoIntakeTool?MEDIA_SCOPE:videoProbeTool?'social:read':imageTool?multimediaToolScopes[tool as keyof typeof multimediaToolScopes]:this.mediaOnly&&tool===MEDIA_TOOL?MEDIA_SCOPE:this.#deps.connectionOnly?'social:read':tool===undefined?undefined:toolScopes[tool as keyof typeof toolScopes];
+    }else if(!imageTool&&!videoProbeTool&&!videoIntakeTool&&!videoDraftTool&&tool!==undefined&&!Object.hasOwn(toolScopes,tool)&&!(this.#deps.retainedMediaCompatibility&&tool==='social_get_status'))return this.#deny(403);
+    const required:Scope|undefined=videoDraftTool?'social:draft':videoIntakeTool?MEDIA_SCOPE:videoProbeTool?'social:read':imageTool?multimediaToolScopes[tool as keyof typeof multimediaToolScopes]:this.mediaOnly&&tool===MEDIA_TOOL?MEDIA_SCOPE:this.#deps.connectionOnly?'social:read':tool===undefined?undefined:toolScopes[tool as keyof typeof toolScopes];
     if(typeof header!=='string'||header.length>8192||!/^Bearer [A-Za-z0-9._~+\/-]+=*$/i.test(header))return this.#deny(401);
     let claims:unknown;
     try{claims=await this.#deps.introspect(header.slice(7));}catch{return this.#deny(401);}

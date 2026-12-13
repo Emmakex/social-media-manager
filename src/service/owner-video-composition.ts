@@ -1,6 +1,7 @@
 // Copyright (c) 2026 Eduardo Yauri. All rights reserved.
-// Review-only composition. Not mounted by public-connection; no MCP tools or provider submission.
+// Owner review and draft composition. No video upload or provider submission.
 import { join } from 'node:path';
+import { createVideoDraftCandidate } from './video-draft-candidate.ts';
 import { OwnerVideoReviewService } from './owner-video-review.ts';
 import { OwnerVideoWeb } from '../runtime/owner-video-web.ts';
 import { OwnerVideoPreviewCandidate } from '../runtime/owner-video-preview-candidate.ts';
@@ -33,12 +34,14 @@ export function createOwnerVideoReviewComposition(d:Dependencies){
 export function createInstalledOwnerVideoReviewComposition(d:Readonly<{sessions:OwnerSessions;draftPort:VideoDraftPort;
   reviewPort:VideoReviewPort;resolveAccount:()=>Promise<string>}>){
   const home='/home/ubuntu',vault=join(home,'.smm-linkedin-personal');
-  return createOwnerVideoReviewComposition({...d,
+  const deps:Dependencies={...d,
     resolveIdentity:async()=>{
       const e=await readOwnerEnrollment(vault);
       if(e.accountId!==await d.resolveAccount())throw Error('video account binding changed');
       return Object.freeze({accountId:e.accountId,owner:'urn:li:person:'+e.subject});
     },
     readUploadedReceipt:(owner,descriptor)=>readUploadedVideoReceipt(home,owner,descriptor),
-    readRange:requestInstalledVideoPreviewCandidate});
+    readRange:requestInstalledVideoPreviewCandidate};
+  const web=createOwnerVideoReviewComposition(deps);
+  return Object.freeze({...web,createDraft:createVideoDraftCandidate({...deps,drafts:new VideoDraftStore(d.draftPort)})});
 }

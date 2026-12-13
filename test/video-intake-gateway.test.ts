@@ -61,3 +61,32 @@ test('HTTP video intake mode adds exactly one tool, keeps scopes and rejects una
     }finally{await b.close();}
   }finally{await a.close();}
 });
+
+test('video review mode requires draft scope and exposes one review-only MCP draft tool',async()=>{
+  const off=fixture(true);
+  const {createVideoDraftCandidate}=await import('../src/service/video-draft-candidate.ts');
+  let scope='social:read',calls=0;
+  const policy=new McpResourcePolicy(cfg,{linkedInPublication:true,integratedMedia:true,videoReferenceProbe:true,videoStatus:true,videoIntake:true,videoReview:true,
+    introspect:async()=>({active:true,iss:cfg.issuer,sub:'fixture',aud:cfg.resource,exp:Math.floor(Date.now()/1000)+60,scope}),
+    resolveBinding:async()=>({actorId:'smm-owner',workspaceId:'smm-owner-workspace',enabled:true})});
+  const identity={accountId:'linkedin-personal:'+'a'.repeat(64),owner:'urn:li:person:fixture'};
+  const {parseVideoPlan}=await import('../src/core/linkedin-video-plan.ts');
+  const create=createVideoDraftCandidate({drafts:{async create(v){calls++;return parseVideoPlan(v);}},
+    resolveIdentity:async()=>identity,readUploadedReceipt:async(_owner,d)=>({...d,owner:identity.owner,video:'urn:li:video:fixture',parts:1}),
+    readRange:async()=>Buffer.alloc(16)});
+  await assert.rejects(startOAuthHttpLab(off.svc,policy,off.options),/video review mode mismatch/);
+  const a=await startOAuthHttpLab(off.svc,off.policy,off.options),b=await startOAuthHttpLab(off.svc,policy,{...off.options,videoDraft:create});
+  try{
+    const names=async(url:URL)=>(await rpc(url,'tools/list')).body.result.tools.map((x:{name:string})=>x.name).sort();
+    const name='social_create_video_draft';
+    assert.deepEqual(await names(b.url),[...await names(a.url),name].sort());
+    const args={title:'Fixture',text:'Exact full caption',sha256:'b'.repeat(64),byteLength:32};
+    const invoke=(url:URL)=>rpc(url,'tools/call',{name,arguments:args});
+    assert.equal((await invoke(a.url)).status,403);
+    assert.equal((await invoke(b.url)).status,403);assert.equal(calls,0);
+    scope='social:read social:draft';
+    const result=await invoke(b.url);assert.equal(result.status,200);
+    const v=JSON.parse(result.body.result.content[0].text);assert.equal(v.state,'drafted');assert.equal(v.publicationEnabled,false);assert.equal(calls,1);
+    assert.equal((await rpc(b.url,'tools/call',{name:'social_apply_video_publish',arguments:{}})).status,403);
+  }finally{await Promise.all([a.close(),b.close()]);}
+});
