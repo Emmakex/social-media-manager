@@ -1,0 +1,9 @@
+# Durable receive-only intake admission
+
+The preceding socket half-close correction passed CI 49091166011, and the independent approval revision 5a8e06d4a8e90fa541df5a91b411e05f480b6ff0 passed CI 49091217697.
+
+The offline admission ledger uses a separate private SQLite file, video-intake-admissions.sqlite, owned by the dedicated broker in a canonical 0700 directory. A transaction with BEGIN IMMEDIATE and synchronous FULL inserts the exact independently validated approval ID, digest, byte length, validity interval and consumption time before any admitted transfer. The primary key prevents reuse of an approval ID, including across database connections and process restart, even if an earlier transfer failed. No release, automatic retry or automatic pruning is provided. A ceiling of 4096 records causes new admissions to fail closed; an explicit archival policy and durable storage for this ledger are still required before routine operation. The existing production job journal is unchanged.
+
+The independent file grant now exposes a one-shot consume method with authorization checks before and after the ledger commit. A failed or uncertain consume is not retried on that grant. The caller must consume before opening the byte stream and recheck authority during reception; neither the ledger nor the approval reader is itself an authenticated service or a defense against a malicious same-UID process. This code is not yet wired to the socket or deployed. Tests cover reuse, independent database connections, reopen, altered digest under the same ID, malformed and expired approval denial. CI for these changes remains pending.
+
+Remaining gates: root-controlled approval provisioning, real shared flock and cross-UID socket launcher, recovery-aware status without access to media bytes, HTTPS retrieval and independent real asset digest verification. No OVH changes, real file retrieval or provider operations.
