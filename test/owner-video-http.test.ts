@@ -31,6 +31,16 @@ test('owner video HTTP player uses exact private range endpoint, cannot publish 
       });req.on('error',fail);req.end(body);
     });
     const post=(path:string,fields:Record<string,string>,cookie?:string)=>call('POST',path,{origin,'content-type':'application/x-www-form-urlencoded',...(cookie?{cookie}:{})},new URLSearchParams(fields).toString());
+    const form='/owner/video/review?'+new URLSearchParams(ids);
+    const pageBefore=await call('GET',form);
+    assert.equal(pageBefore.status,200);
+    assert.equal(pageBefore.headers['referrer-policy'],'strict-origin');
+    assert.match(pageBefore.body.toString(),/<meta name="referrer" content="strict-origin">/);
+    const loginBody=new URLSearchParams({...ids,password}).toString();
+    for(const wrong of ['null','https://foreign.example']){
+      assert.equal((await call('POST','/owner/video/login',{origin:wrong,'content-type':'application/x-www-form-urlencoded'},loginBody)).status,403);
+    }
+    assert.equal((await call('POST','/owner/video/login',{'content-type':'application/x-www-form-urlencoded'},loginBody)).status,403);
     const login=await post('/owner/video/login',{...ids,password});assert.equal(login.status,303);
     const cookie=login.headers['set-cookie']?.[0].split(';')[0];assert.ok(cookie);
     const review='/owner/video/review?'+new URLSearchParams(ids);
@@ -48,7 +58,7 @@ test('owner video HTTP player uses exact private range endpoint, cannot publish 
     assert.equal((await call('GET',media+'&extra=1',{cookie,range:'bytes=0-15'})).status,403);
     assert.equal(reads,0);
     const r=await call('GET',media,{cookie,range:'bytes=0-15','sec-fetch-site':'same-origin'});
-    assert.equal(r.status,206);assert.equal(r.headers['content-range'],'bytes 0-15/32');assert.equal(r.headers['cache-control'],'private, no-store');assert.deepEqual(r.body,bytes.subarray(0,16));
+    assert.equal(r.status,206);assert.equal(r.headers['content-range'],'bytes 0-15/32');assert.equal(r.headers['cache-control'],'private, no-store');assert.equal(r.headers['referrer-policy'],'no-referrer');assert.deepEqual(r.body,bytes.subarray(0,16));
     const r2=await call('GET',media,{cookie,range:'bytes=16-'});assert.equal(r2.status,206);assert.deepEqual(r2.body,bytes.subarray(16));
     assert.equal(records,0);
     const approved=await post('/owner/video/approve',{...ids,hash:h,csrf,confirm:'yes'},cookie);assert.equal(approved.status,200);assert.equal(records,1);

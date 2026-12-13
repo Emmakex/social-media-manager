@@ -173,7 +173,8 @@ test('real MP4 Chrome playback, seek, exact caption and owner review over privat
     const pin64=Buffer.from(pin,'hex').toString('base64');
     server=createServer({key,cert,maxHeaderSize:8192},(req,res)=>{
       res.once('finish',()=>{if(responses.length<128)responses.push({route:(req.url??'').split('?')[0],status:res.statusCode,
-        range:typeof req.headers.range==='string',length:Number(res.getHeader('content-length')??0)});});
+        range:typeof req.headers.range==='string',length:Number(res.getHeader('content-length')??0),
+        ...(req.method==='POST'?{originMatched:req.headers.origin===origin,originNull:req.headers.origin==='null',originMissing:req.headers.origin===undefined,refererOriginOnly:req.headers.referer===origin+'/'}:{})});});
       if(req.headers.host!==host||req.socket.remoteAddress!=='127.0.0.1'){res.writeHead(403);res.end();return;}
       void dispatchOwnerVideoCandidate(req,res,web).catch(()=>{if(!res.headersSent)res.writeHead(500);res.end();});
     });
@@ -229,6 +230,10 @@ test('real MP4 Chrome playback, seek, exact caption and owner review over privat
     await cdp.evaluate('document.querySelector("input[name=confirm]").click(); document.querySelector("button[type=submit]").click(); true');
     await poll(()=>cdp.evaluate('document.querySelector("h1")?.textContent==="Revisión registrada"'),'recorded review confirmation');
     assert.equal(records.size,1);assert.equal([...records.values()][0].executionEligible,false);
+    for(const route of ['/owner/video/login','/owner/video/approve']){
+      const p=responses.filter(r=>r.route===route);
+      assert.equal(p.length,1);assert.equal(p[0].originMatched,true);assert.equal(p[0].refererOriginOnly,true);
+    }
     assert.equal(hash(await readFile(journalPath)),before);assert.equal(hash(await readFile(source)),descriptor.sha256);
     assert.ok(cdp.requests.every(u=>u.startsWith(origin+'/')||u==='about:blank'));
     console.log('REAL_HTTPS_MP4_PLAYBACK_SEEK_REVIEW_OK_NO_PUBLICATION');
