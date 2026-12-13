@@ -6,7 +6,7 @@ import { prepareVideoInitializeCandidate,parseVideoInitialization,prepareVideoFi
   classifyVideoAvailability,VIDEO_VERSION,type PartObservation } from './linkedin-rest-video-contract.ts';
 type Input=Readonly<{url:string;method:'POST'|'PUT'|'GET';headers:Readonly<Record<string,string>>;body:string|Buffer|null}>;
 type Wire=Readonly<{url:string;method:Input['method'];headers:Readonly<Record<string,string>>;body:Buffer;signal:AbortSignal}>;
-type Raw=Readonly<{status:number;body:Buffer;contentType:string|null;etag:string|null}>;
+type Raw=Readonly<{status:number;body:Buffer;contentType:string|null;etag:string|null;postId?:string|null}>;
 type Exchange=(r:Wire)=>Promise<Raw>;
 const MAX_RESPONSE=1024*1024;
 function deny():never{throw Error('video HTTPS transport stopped');}
@@ -96,9 +96,9 @@ async function directExchange(r:Wire):Promise<Raw>{
         if(values.length>1)throw Error('duplicate response header');
         return values[0]??null;
       };
-      let length:string|null,contentType:string|null,etag:string|null;
+      let length:string|null,contentType:string|null,etag:string|null,postId:string|null;
       try{
-        length=unique('content-length');contentType=unique('content-type');etag=unique('etag');
+        length=unique('content-length');contentType=unique('content-type');etag=unique('etag');postId=unique('x-restli-id');
         const encoding=unique('content-encoding');
         if((length!==null&&(!/^\d+$/.test(length)||Number(length)>MAX_RESPONSE))||(encoding!==null&&encoding!=='identity'))throw Error();
       }catch{fail();return;}
@@ -108,7 +108,7 @@ async function directExchange(r:Wire):Promise<Raw>{
       res.on('aborted',()=>reject(Error('video HTTPS response interrupted')));
       res.on('end',()=>{
         if(!res.complete||!res.statusCode||(length!==null&&Number(length)!==total)){fail();return;}
-        resolve({status:res.statusCode,body:Buffer.concat(chunks,total),contentType,etag});
+        resolve({status:res.statusCode,body:Buffer.concat(chunks,total),contentType,etag,postId});
       });
     });
     req.on('error',()=>reject(Error('video HTTPS request failed')));
@@ -159,4 +159,33 @@ export async function probeUploadedVideoAvailabilityCandidate(owner:string,video
     body:Buffer.alloc(0),signal:AbortSignal.any([outer,AbortSignal.timeout(15000)])});
   if(r.status!==200)deny();
   return classifyVideoAvailability({owner,video,status:r.status,redirected:false,body:json(r)});
+}
+
+// Separate one-shot post transport; upload transport remains upload-only.
+// Only the exact reviewed video payload is accepted by the controller.
+export function buildVideoPostPayload(owner:string,video:string,commentary:string,title:string){
+  if(!/^urn:li:person:[A-Za-z0-9_-]{1,128}$/.test(owner)||!/^urn:li:video:[A-Za-z0-9_-]{1,128}$/.test(video)||
+     typeof commentary!=='string'||!commentary.trim()||Array.from(commentary).length>3000||
+     typeof title!=='string'||!title.trim()||Array.from(title).length>200||
+     /[\x00-\x08\x0b-\x1f\x7f]/.test(commentary)||/[\p{Cc}\p{Cf}]/u.test(title))deny();
+  return JSON.stringify({author:owner,commentary,visibility:'PUBLIC',
+    distribution:{feedDistribution:'MAIN_FEED',targetEntities:[],thirdPartyDistributionChannels:[]},
+    content:{media:{title,id:video}},lifecycleState:'PUBLISHED',isReshareDisabledByAuthor:false});
+}
+export function classifyVideoPostReceipt(status:number,id:unknown){
+  if(status===201&&typeof id==='string'&&/^urn:li:(share|ugcPost):[0-9]{1,30}$/.test(id))
+    return Object.freeze({state:'accepted' as const,providerId:id});
+  return Object.freeze({state:[400,401,403,404,422].includes(status)?'failed' as const:'unknown' as const,providerId:null});
+}
+export function createSingleVideoPostTransport(owner:string,video:string,commentary:string,title:string,token:string,signal:AbortSignal){
+  const payload=buildVideoPostPayload(owner,video,commentary,title);
+  if(!tokenPattern.test(token)||token.length>8192)deny();
+  let used=false;
+  return async()=>{
+    if(used||signal.aborted)deny();used=true;
+    const r=await directExchange({url:'https://api.linkedin.com/rest/posts',method:'POST',
+      headers:{'content-type':'application/json','linkedin-version':VIDEO_VERSION,'x-restli-protocol-version':'2.0.0',authorization:'Bearer '+token},
+      body:Buffer.from(payload),signal:AbortSignal.any([signal,AbortSignal.timeout(15000)])});
+    return {...classifyVideoPostReceipt(r.status,r.postId),httpStatus:r.status};
+  };
 }
