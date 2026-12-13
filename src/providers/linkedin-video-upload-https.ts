@@ -163,12 +163,19 @@ export async function probeUploadedVideoAvailabilityCandidate(owner:string,video
 
 // Separate one-shot post transport; upload transport remains upload-only.
 // Only the exact reviewed video payload is accepted by the controller.
+// Encode human-reviewed commentary as LinkedIn little Text. Preserve deliberate
+// standalone hashtags, but treat all other reserved punctuation as plain text.
+// https://learn.microsoft.com/en-us/linkedin/marketing/community-management/shares/little-text-format
+export function encodeVideoPostCommentary(text:string){
+  return text.replace(/(^|\s)(#[\p{L}\p{N}]+)(?=\s|$)|[|{}@\[\]()<>#\\*_~]/gu,
+    (match,prefix:string|undefined,tag:string|undefined)=>tag!==undefined?(prefix??'')+tag:'\\'+match);
+}
 export function buildVideoPostPayload(owner:string,video:string,commentary:string,title:string){
   if(!/^urn:li:person:[A-Za-z0-9_-]{1,128}$/.test(owner)||!/^urn:li:video:[A-Za-z0-9_-]{1,128}$/.test(video)||
      typeof commentary!=='string'||!commentary.trim()||Array.from(commentary).length>3000||
      typeof title!=='string'||!title.trim()||Array.from(title).length>200||
      /[\x00-\x08\x0b-\x1f\x7f]/.test(commentary)||/[\p{Cc}\p{Cf}]/u.test(title))deny();
-  return JSON.stringify({author:owner,commentary,visibility:'PUBLIC',
+  return JSON.stringify({author:owner,commentary:encodeVideoPostCommentary(commentary),visibility:'PUBLIC',
     distribution:{feedDistribution:'MAIN_FEED',targetEntities:[],thirdPartyDistributionChannels:[]},
     content:{media:{title,id:video}},lifecycleState:'PUBLISHED',isReshareDisabledByAuthor:false});
 }
