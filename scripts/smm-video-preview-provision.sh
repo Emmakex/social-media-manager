@@ -115,7 +115,14 @@ sudo install -m 0644 "$scratch/$probe" "/run/systemd/system/$probe"
 made_probe=1
 sudo systemd-analyze verify "/etc/systemd/system/$unit.socket" "/etc/systemd/system/$unit@.service" "/run/systemd/system/$probe"
 sudo systemctl daemon-reload
-sudo systemctl start "$probe"
+if ! sudo systemctl start "$probe"; then
+  sudo systemctl show "$probe" -p Result -p ExecMainCode -p ExecMainStatus -p ActiveState -p SubState >&2 || true
+  invocation="$(systemctl show "$probe" -p InvocationID --value || true)"
+  if [[ "$invocation" =~ ^[a-f0-9]{32}$ && "$invocation" != 00000000000000000000000000000000 ]]; then
+    sudo journalctl "_SYSTEMD_INVOCATION_ID=$invocation" --no-pager -n 40 -o cat >&2 || true
+  fi
+  exit 1
+fi
 [[ "$(systemctl show "$probe" -p SubState --value)" == exited ]]
 [[ "$(systemctl show "$probe" -p Result --value)" == success ]]
 [[ "$(systemctl show "$probe" -p ExecMainStatus --value)" == 0 ]]

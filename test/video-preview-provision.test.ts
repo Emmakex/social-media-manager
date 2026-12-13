@@ -2,7 +2,11 @@
 // Offline regression only. Real namespace certification is performed on OVH.
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { readFileSync } from 'node:fs';
+import { readFileSync,constants as C } from 'node:fs';
+import { mkdtemp,chmod,open,rm,symlink } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { visiblePreviewMountOptions } from '../src/runtime/video-preview-stage-probe.ts';
 import { spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 test('stage-only installer pins source, never enables live socket or restarts gateway',{skip:process.platform==='win32'},()=>{
@@ -17,4 +21,20 @@ test('stage-only installer pins source, never enables live socket or restarts ga
   assert.ok(probe.includes("inspectLockedVideoStorageCandidate('preview')"));
   assert.ok(probe.includes("code!=='EROFS'"));
   assert.ok(!probe.includes('O_TRUNC'));
+});
+
+test('Linux metadata-only mount probe works on traversal-only directory and rejects symlinks',{skip:process.platform!=='linux'},async()=>{
+  const dir=await mkdtemp(join(tmpdir(),'smm-preview-path-'));
+  const link=dir+'-link';
+  try{
+    await chmod(dir,0o111);
+    if(process.getuid?.()!==0)await assert.rejects(open(dir,C.O_RDONLY|C.O_DIRECTORY),{code:'EACCES'});
+    const flags=await visiblePreviewMountOptions(dir);
+    assert.ok(flags.includes('rw')||flags.includes('ro'));
+    await symlink(dir,link);
+    await assert.rejects(visiblePreviewMountOptions(link));
+  }finally{
+    await chmod(dir,0o700);
+    await rm(link,{force:true});await rm(dir,{recursive:true,force:true});
+  }
 });
