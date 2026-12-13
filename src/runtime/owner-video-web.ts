@@ -71,7 +71,7 @@ export class OwnerVideoWeb{
           const result=await this.#upload.preview.range({context,token:t,draftId:p,planId:p,hash,range:r.range,signal});
           if(signal.aborted||!this.#sessions.authenticated(t))return denied();return result;
         }
-        if(r.method!=='POST'||u.search||r.origin!==origin||!/^application\\/x-www-form-urlencoded(?:;\\s*charset=utf-8)?$/i.test(r.contentType??'')||
+        if(r.method!=='POST'||u.search||r.origin!==origin||!/^application\/x-www-form-urlencoded(?:;\s*charset=utf-8)?$/i.test(r.contentType??'')||
           typeof r.body!=='string'||Buffer.byteLength(r.body)>4096)return denied();
         const f=new URLSearchParams(r.body),p=f.get('planId');
         if(!id(p))return denied();

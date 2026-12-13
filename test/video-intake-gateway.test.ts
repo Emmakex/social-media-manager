@@ -90,3 +90,53 @@ test('video review mode requires draft scope and exposes one review-only MCP dra
     assert.equal((await rpc(b.url,'tools/call',{name:'social_apply_video_publish',arguments:{}})).status,403);
   }finally{await Promise.all([a.close(),b.close()]);}
 });
+
+test('explicit video upload mode adds exactly three tools without granting publication',async()=>{
+  const off=fixture(true);
+  let scope='social:read social:draft',actor='smm-owner',prepares=0,starts=0;
+  const policy=new McpResourcePolicy(cfg,{linkedInPublication:true,integratedMedia:true,videoReferenceProbe:true,videoStatus:true,videoIntake:true,videoReview:true,videoUpload:true,
+    introspect:async()=>({active:true,iss:cfg.issuer,sub:'fixture',aud:cfg.resource,exp:Math.floor(Date.now()/1000)+60,scope}),
+    resolveBinding:async()=>({actorId:actor,workspaceId:'smm-owner-workspace',enabled:true})});
+  const baseline=new McpResourcePolicy(cfg,{linkedInPublication:true,integratedMedia:true,videoReferenceProbe:true,videoStatus:true,videoIntake:true,videoReview:true,
+    introspect:async()=>({active:true,iss:cfg.issuer,sub:'fixture',aud:cfg.resource,exp:Math.floor(Date.now()/1000)+60,scope}),
+    resolveBinding:async()=>({actorId:actor,workspaceId:'smm-owner-workspace',enabled:true})});
+  const {requireUploadMcpOwner}=await import('../src/service/video-upload-approval-service.ts');
+  const planId='12345678-1234-4234-8234-123456789abc',hash='b'.repeat(64);
+  const videoDraft=async()=>({draftId:planId,planId,reviewUrl:'https://social.kairoseth.com/owner/video/review?draftId='+planId+'&planId='+planId,expiresAt:Date.now()+60000,state:'drafted' as const,publicationEnabled:false as const});
+  const videoUpload:import('../src/mcp/video-upload-tools.ts').VideoUploadTools={
+    prepare:async(v,authorize,signal)=>{
+      requireUploadMcpOwner(await authorize());assert.equal(signal.aborted,false);prepares++;
+      return {planId,hash,sha256:v.sha256,byteLength:v.byteLength,expiresAt:Date.now()+60000,account:'linkedin-personal',purpose:'upload-only',publicationEnabled:false};
+    },
+    jobs:{
+      async start(id,h,authorize,signal){
+        const a=await authorize();requireUploadMcpOwner(a);assert.ok(a.scopes.includes('social:apply'));assert.equal(signal.aborted,false);
+        assert.equal(id,planId);assert.equal(h,hash);starts++;return {planId:id,state:'started',publicationEnabled:false,retryAllowed:false};
+      },
+      async status(id,authorize){const a=await authorize();assert.equal(a.context.actorId,'smm-owner');return {planId:id,state:'not-started',publicationEnabled:false,retryAllowed:false};},
+      async close(){}
+    }
+  };
+  assert.deepEqual(baseline.metadata(),policy.metadata());
+  await assert.rejects(startOAuthHttpLab(off.svc,policy,{...off.options,videoDraft}),/video upload mode mismatch/);
+  const a=await startOAuthHttpLab(off.svc,baseline,{...off.options,videoDraft});
+  const b=await startOAuthHttpLab(off.svc,policy,{...off.options,videoDraft,videoUpload});
+  try{
+    const names=async(url:URL)=>(await rpc(url,'tools/list')).body.result.tools.map((x:{name:string})=>x.name).sort();
+    const added=['social_prepare_video_upload','social_start_video_upload','social_get_video_upload_status'];
+    assert.deepEqual(await names(b.url),[...await names(a.url),...added].sort());
+    const call=(name:string,args:unknown,url=b.url)=>rpc(url,'tools/call',{name,arguments:args});
+    assert.equal((await call(added[0],{sha256:hash,byteLength:32},a.url)).status,403);
+    scope='social:read';assert.equal((await call(added[0],{sha256:hash,byteLength:32})).status,403);
+    scope='social:read social:draft';actor='foreign';
+    assert.equal((await call(added[0],{sha256:hash,byteLength:32})).body.result.isError,true);
+    actor='smm-owner';assert.equal(prepares,0);
+    const prepared=await call(added[0],{sha256:hash,byteLength:32});
+    assert.equal(JSON.parse(prepared.body.result.content[0].text).publicationEnabled,false);assert.equal(prepares,1);
+    assert.equal((await call(added[1],{planId,hash})).status,403);assert.equal(starts,0);
+    scope='social:read social:draft social:apply';
+    assert.equal(JSON.parse((await call(added[1],{planId,hash})).body.result.content[0].text).state,'started');assert.equal(starts,1);
+    assert.equal(JSON.parse((await call(added[2],{planId})).body.result.content[0].text).publicationEnabled,false);
+    assert.equal((await call('social_apply_video_publish',{planId,hash})).status,403);
+  }finally{await Promise.all([a.close(),b.close()]);}
+});
