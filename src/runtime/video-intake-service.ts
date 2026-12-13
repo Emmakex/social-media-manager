@@ -31,7 +31,7 @@ async function run(){
   let reason='unspecified',received=0;
   const started=performance.now();
   const abort=()=>{controller.abort();input.destroy();fd.destroy();};
-  fd.on('error',()=>{reason='input-error';abort();});
+  fd.on('error',()=>{if(reason==='unspecified')reason='input-error';abort();});
   let idle:ReturnType<typeof setTimeout>|undefined;
   const reset=()=>{if(idle)clearTimeout(idle);idle=setTimeout(()=>{reason='input-idle';abort();},10000);};
   const total=setTimeout(()=>{reason='approval-or-total-deadline';abort();},Math.max(1,Math.min(120000,grant.expiresAt-Date.now())));
@@ -45,6 +45,7 @@ async function run(){
     await acceptInstalledVideoIntakeCandidate(input,approved,grant.check,controller.signal);
     if(controller.signal.aborted)deny();
     await pending.finishAfterQueued();
+    console.info('VIDEO_INTAKE_QUEUED framedBytes='+received+' transientReads='+adapter.diagnostics().transientReads);
     await new Promise<void>((ok,fail)=>process.stdout.write(JSON.stringify({
       version:1,state:'queued',decoderVerified:false,publicationEnabled:false
     }),e=>e?fail(e):ok()));
