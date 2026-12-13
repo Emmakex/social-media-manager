@@ -30,7 +30,7 @@ export function readVideoStatusFrame(input:Readable,ms=VIDEO_STATUS_FRAME_MS){
 }
 export async function serveVideoStatusCandidate(input:Readable,status:()=>unknown){
   const q=parseVideoStatusRequest(await readVideoStatusFrame(input));
-  return encodeVideoStatusFrame(createVideoStatusReply(q,status()));
+  return encodeVideoStatusFrame(createVideoStatusReply(q,await status()));
 }
 const PATH='/run/smm-video-status.sock';
 export async function requestInstalledVideoStatusCandidate(){
