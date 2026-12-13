@@ -8,7 +8,9 @@ import { checkServerIdentity } from 'node:tls';
 import { rm } from 'node:fs/promises';
 import { publicIpv4,reviewedDownloadTarget } from './chatgpt-image-download.ts';
 import { ROUTINE_MEDIA_HOST,ROUTINE_MEDIA_UK_HOST } from '../runtime/routine-media-policy.ts';
-import { stageVideoReplyCandidate } from './chatgpt-video-stage.ts';
+import { stageVideoReplyCandidate,VIDEO_STAGE_MAX_BYTES } from './chatgpt-video-stage.ts';
+import { createHash } from 'node:crypto';
+import { sendInstalledVideoIntakeCandidate } from '../runtime/video-intake-socket.ts';
 
 export const VIDEO_TOTAL_MS=120_000;
 export const VIDEO_IDLE_MS=10_000;
@@ -45,13 +47,13 @@ export function checkVideoRawHeadersCandidate(raw:readonly string[]){
   if(!seen.has('content-type')||!seen.has('content-length')||seen.has('transfer-encoding'))denied();
 }
 
-// A network deadline destroys the request even if a response stalls. Disk cleanup
-// and fsync remain cooperative; this is not an OS-level execution time guarantee.
-export async function retrieveVideoCandidate(root:string,raw:string,host:string,declaredMime:string,outer?:AbortSignal){
+// Trusted internal response consumer. No URL or response details returned to
+// MCP. Cancellation bounds network I/O; callbacks must cooperate.
+async function withVideoResponseCandidate<T>(raw:string,host:string,declaredMime:string,
+  consume:(response:IncomingMessage,signal:AbortSignal)=>Promise<T>,outer?:AbortSignal){
   const resolver=new Resolver({timeout:2000,tries:1});
   const controller=new AbortController();
   const abort=()=>{controller.abort();resolver.cancel();};
-  let staged:Awaited<ReturnType<typeof stageVideoReplyCandidate>>|undefined;
   let response:IncomingMessage|undefined;
   const timer=setTimeout(abort,VIDEO_TOTAL_MS);
   outer?.addEventListener('abort',abort,{once:true});
@@ -64,7 +66,6 @@ export async function retrieveVideoCandidate(root:string,raw:string,host:string,
     const opts=videoRequestCandidate(raw,host,declaredMime,addresses,controller.signal);
     response=await new Promise<IncomingMessage>((resolve,reject)=>{
       const req=request(opts,res=>{
-        // Attach an error listener immediately, including before async iteration.
         res.on('error',()=>{});
         try{
           checkVideoRawHeadersCandidate(res.rawHeaders);
@@ -76,16 +77,80 @@ export async function retrieveVideoCandidate(root:string,raw:string,host:string,
       req.setTimeout(VIDEO_IDLE_MS,()=>req.destroy(Error('video idle deadline')));
       req.end();
     });
-    staged=await stageVideoReplyCandidate(root,{status:response.statusCode??0,headers:response.headers,body:response},controller.signal);
+    const result=await consume(response,controller.signal);
     if(controller.signal.aborted||!response.complete)denied();
-    return staged;
-  }catch{
+    return result;
+  }catch{denied();}
+  finally{
     response?.destroy();
-    if(staged)await rm(staged.directory,{recursive:true,force:true});
-    denied();
-  }finally{
     clearTimeout(timer);
     outer?.removeEventListener('abort',abort);
     resolver.cancel();
   }
+}
+// Legacy offline staging candidate, retained for regression compatibility.
+export async function retrieveVideoCandidate(root:string,raw:string,host:string,declaredMime:string,outer?:AbortSignal){
+  let staged:Awaited<ReturnType<typeof stageVideoReplyCandidate>>|undefined;
+  try{
+    return await withVideoResponseCandidate(raw,host,declaredMime,async(response,signal)=>{
+      staged=await stageVideoReplyCandidate(root,{status:response.statusCode??0,headers:response.headers,body:response},signal);
+      return staged;
+    },outer);
+  }catch{
+    if(staged)await rm(staged.directory,{recursive:true,force:true});
+    denied();
+  }
+}
+type Approved=Readonly<{sha256:string;byteLength:number}>;
+type Reply=Readonly<{status:number;headers:Record<string,string|string[]|undefined>;body:AsyncIterable<Uint8Array>;complete:()=>boolean}>;
+type Sender=typeof sendInstalledVideoIntakeCandidate;
+export function checkVideoForwardHeadersCandidate(r:Pick<Reply,'status'|'headers'>,approved:Approved){
+  const h=r.headers;
+  if(!/^[a-f0-9]{64}$/.test(approved.sha256)||!Number.isSafeInteger(approved.byteLength)||
+     approved.byteLength<16||approved.byteLength>VIDEO_STAGE_MAX_BYTES||r.status!==200||
+     h['content-type']!=='video/mp4'||h['content-length']!==String(approved.byteLength)||
+     h['content-range']!==undefined||h['transfer-encoding']!==undefined||
+     (h['content-encoding']!==undefined&&h['content-encoding']!=='identity'))denied();
+}
+// Direct streaming, no gateway file creation. The broker independently
+// hashes the same bytes and only queues after exact EOF. A digest mismatch
+// throws before the sender half-closes the socket, never a successful EOF.
+export async function forwardVideoReplyCandidate(r:Reply,approved:Approved,
+  authorize:()=>Promise<void>,send:Sender,signal?:AbortSignal){
+  const expected=Object.freeze({sha256:approved.sha256,byteLength:approved.byteLength});
+  checkVideoForwardHeadersCandidate(r,expected);
+  const check=async()=>{if(signal?.aborted)denied();await authorize();if(signal?.aborted)denied();};
+  await check();
+  let finished=false;
+  async function* body(){
+    const hash=createHash('sha256');let n=0;
+    for await(const chunk of r.body){
+      await check();
+      if(!(chunk instanceof Uint8Array)||chunk.byteLength>expected.byteLength-n)denied();
+      for(let off=0;off<chunk.byteLength;off+=64*1024){
+        if(signal?.aborted)denied();
+        const b=Buffer.from(chunk.subarray(off,off+64*1024));
+        hash.update(b);n+=b.length;yield b;
+      }
+    }
+    await check();
+    if(n!==expected.byteLength||hash.digest('hex')!==expected.sha256||!r.complete())denied();
+    finished=true;
+  }
+  const receipt=await send(expected,body(),signal);
+  if(!finished||receipt.version!==1||receipt.state!=='queued'||receipt.decoderVerified!==false||receipt.publicationEnabled!==false)denied();
+  await check();
+  return Object.freeze({version:1,state:'queued',decoderVerified:false,publicationEnabled:false});
+}
+// Candidate only: caller must obtain and recheck independent owner and OAuth
+// authority, plus the exact host grant. No MCP registration in this module.
+export async function forwardInstalledVideoCandidate(raw:string,host:string,declaredMime:string,
+  approved:Approved,authorize:()=>Promise<void>,outer?:AbortSignal){
+  try{
+    if(outer?.aborted)denied();
+    await authorize();
+    return await withVideoResponseCandidate(raw,host,declaredMime,(response,signal)=>
+      forwardVideoReplyCandidate({status:response.statusCode??0,headers:response.headers,body:response,complete:()=>response.complete},
+        approved,authorize,sendInstalledVideoIntakeCandidate,signal),outer);
+  }catch{denied();}
 }
