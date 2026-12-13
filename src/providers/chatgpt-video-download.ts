@@ -55,15 +55,19 @@ async function withVideoResponseCandidate<T>(raw:string,host:string,declaredMime
   const controller=new AbortController();
   const abort=()=>{controller.abort();resolver.cancel();};
   let response:IncomingMessage|undefined;
-  const timer=setTimeout(abort,VIDEO_TOTAL_MS);
-  outer?.addEventListener('abort',abort,{once:true});
+  let phase='dns',reason='unspecified';
+  const started=performance.now();
+  const timer=setTimeout(()=>{reason='total-deadline';abort();},VIDEO_TOTAL_MS);
+  const outerAbort=()=>{reason='outer-abort';abort();};
+  outer?.addEventListener('abort',outerAbort,{once:true});
   try{
-    if(outer?.aborted)abort();
+    if(outer?.aborted)outerAbort();
     if(controller.signal.aborted)denied();
     const u=videoTargetCandidate(raw,host,declaredMime);
     const addresses=await resolver.resolve4(u.hostname);
     if(controller.signal.aborted)denied();
     const opts=videoRequestCandidate(raw,host,declaredMime,addresses,controller.signal);
+    phase='https-headers';
     response=await new Promise<IncomingMessage>((resolve,reject)=>{
       const req=request(opts,res=>{
         res.on('error',()=>{});
@@ -74,17 +78,24 @@ async function withVideoResponseCandidate<T>(raw:string,host:string,declaredMime
         }catch{res.destroy();reject(Error('video response rejected'));}
       });
       req.on('error',()=>reject(Error('video request unavailable')));
-      req.setTimeout(VIDEO_IDLE_MS,()=>req.destroy(Error('video idle deadline')));
+      req.setTimeout(VIDEO_IDLE_MS,()=>{reason='https-idle';req.destroy(Error('video idle deadline'));});
       req.end();
     });
+    phase='stream-forward';
     const result=await consume(response,controller.signal);
     if(controller.signal.aborted||!response.complete)denied();
     return result;
-  }catch{denied();}
+  }catch{
+    // Fixed labels and counters only. Never log exception messages, URLs,
+    // request headers, tokens, file names or provider response bodies.
+    console.error('VIDEO_HTTPS_FAILURE phase='+phase+' reason='+reason+
+      ' complete='+String(response?.complete===true)+' elapsedMs='+Math.round(performance.now()-started));
+    denied();
+  }
   finally{
     response?.destroy();
     clearTimeout(timer);
-    outer?.removeEventListener('abort',abort);
+    outer?.removeEventListener('abort',outerAbort);
     resolver.cancel();
   }
 }
