@@ -118,8 +118,8 @@ jobs:
           "$candidate" --experimental-strip-types --test test/image-asset-pilot-fixture.test.ts test/image-asset-pilot-journal.test.ts test/image-asset-pilot-simulation.test.ts test/image-asset-pilot-preflight.test.ts test/linkedin-image-asset-pilot.test.ts test/linkedin-rest-image-contract.test.ts test/linkedin-media-capability.test.ts
           echo NODE24_LAB_COMPATIBILITY_OK_NO_INSTALL
   video-browser:
-    runs-on: ubuntu-latest
-    timeout-minutes: 5
+    runs-on: ubuntu-24.04
+    timeout-minutes: 8
     steps:
       - uses: actions/checkout@v4
         with:
@@ -138,7 +138,17 @@ jobs:
           SMM_BROWSER_BIN=$(command -v google-chrome || command -v chromium || command -v chromium-browser)
           export SMM_BROWSER_BIN
           "$SMM_BROWSER_BIN" --version
-          test -x /usr/bin/ffmpeg
+          if [[ ! -x /usr/bin/ffmpeg ]]; then
+            echo VIDEO_BROWSER_FFMPEG_INSTALL_HOSTED_RUNNER_ONLY
+            sudo apt-get update -qq
+            sudo apt-get install -y --no-install-recommends ffmpeg
+          fi
+          /usr/bin/ffmpeg -version > "$RUNNER_TEMP/smm-video-ffmpeg-version.txt"
+          head -n 1 "$RUNNER_TEMP/smm-video-ffmpeg-version.txt"
+          /usr/bin/ffmpeg -hide_banner -encoders > "$RUNNER_TEMP/smm-video-encoders.txt"
+          grep -E '[[:space:]]libx264[[:space:]]' "$RUNNER_TEMP/smm-video-encoders.txt"
+          grep -E '[[:space:]]aac[[:space:]]' "$RUNNER_TEMP/smm-video-encoders.txt"
+          echo VIDEO_BROWSER_CODEC_PREFLIGHT_OK
           node --check test/owner-video-browser.integration.mjs
           node --experimental-strip-types --test test/owner-video-browser.integration.mjs
   mongo-image-auth:
