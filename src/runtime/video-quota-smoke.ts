@@ -21,7 +21,12 @@ require(duplicate.status===75);
 console.log('VIDEO_QUOTA_CONCURRENT_LOCK_DENIED');
 const fs=await statfs(root,{bigint:true});
 const capacity=fs.blocks*fs.bsize,available=fs.bavail*fs.bsize;
-require(capacity<=192n*1024n*1024n&&available>170n*1024n*1024n);
+// Report measured usable capacity, not backing image size.
+console.log('VIDEO_QUOTA_FS_CAPACITY_BYTES='+capacity);
+console.log('VIDEO_QUOTA_FS_AVAILABLE_BYTES='+available);
+if(capacity>192n*1024n*1024n||available<=170n*1024n*1024n)
+  throw Error('VIDEO_QUOTA_FILESYSTEM_GEOMETRY_REJECTED');
+console.log('VIDEO_QUOTA_FS_HEADROOM_VERIFIED');
 require((await readdir(root)).length===0);
 await mkdir(join(root,'input'),{mode:0o700});
 let now=1000;
