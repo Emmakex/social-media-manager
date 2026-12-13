@@ -3,7 +3,10 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
-import { readFileSync } from 'node:fs';
+import { readFileSync,mkdtempSync,mkdirSync,copyFileSync,writeFileSync,rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join,dirname } from 'node:path';
+import { pathToFileURL } from 'node:url';
 test('local handoff copies exact bounded bytes and rejects digest, symlink and size mismatch',{skip:process.platform!=='linux'},()=>{
   const helper=fileURLToPath(new URL('../scripts/smm-video-owner-handoff.py',import.meta.url));
   const py=String.raw`
@@ -42,4 +45,25 @@ test('review wrapper syntax, pinned local source and owner boundary', {skip:proc
   assert.match(s,/149254193/);
   assert.match(s,/NO_PUBLICATION/);
   assert.doesNotMatch(s,/systemctl start smm-video-(?:intake|decoder)\.socket/);
+});
+
+test('exact deployed module closure loads without credentials or network',()=>{
+  const repo=fileURLToPath(new URL('../',import.meta.url));
+  const script=readFileSync(join(repo,'scripts/smm-video-owner-upload-once.sh'),'utf8');
+  const list=script.match(/for p in (src\/runtime\/video-owner-upload-cli\.ts[\s\S]*?); do/);
+  assert.ok(list);
+  const paths=list[1].replace(/\\\n/g,' ').trim().split(/\s+/);
+  const root=mkdtempSync(join(tmpdir(),'smm-owner-closure-'));
+  try{
+    writeFileSync(join(root,'package.json'),'{"type":"module"}');
+    for(const p of paths){
+      mkdirSync(dirname(join(root,p)),{recursive:true});
+      copyFileSync(join(repo,p),join(root,p));
+    }
+    const url=pathToFileURL(join(root,'src/runtime/video-owner-upload.ts')).href;
+    const source='const m=await import('+JSON.stringify(url)+');if(typeof m.prepareOwnerVideoUploadCandidate!=="function"||typeof m.runOwnerVideoUploadCandidate!=="function")throw Error("missing exports");console.log("VIDEO_OWNER_MODULE_CLOSURE_OK")';
+    const r=spawnSync(process.execPath,['--experimental-strip-types','--input-type=module','-e',source],{encoding:'utf8',timeout:15000});
+    assert.equal(r.status,0,r.stderr);
+    assert.match(r.stdout,/VIDEO_OWNER_MODULE_CLOSURE_OK/);
+  }finally{rmSync(root,{recursive:true,force:true});}
 });
