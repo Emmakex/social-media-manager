@@ -62,7 +62,10 @@ mountunit="$(systemd-escape --path --suffix=mount "$state/input")"
 for p in "$base" "$authority" "$state/video-intake-admissions.sqlite" "/etc/systemd/system/$socket" "/etc/systemd/system/$unit" "/run/systemd/system/$probe" /run/smm-video-intake.sock; do
   sudo test ! -e "$p"; sudo test ! -L "$p"
 done
-for p in "$socket" "$unit" "$probe"; do [[ -z "$(systemctl show "$p" -p FragmentPath --value || true)" ]]; done
+for p in "$socket" smm-video-intake@preflight.service "$probe"; do
+  fragment="$(systemctl show "$p" -p FragmentPath --value)"
+  [[ -z "$fragment" ]]
+done
 pid="$(systemctl --user show "$svc" -p MainPID --value)"
 [[ "$pid" =~ ^[1-9][0-9]*$ ]]
 db_before="$(sudo sha256sum "$state/video-jobs.sqlite" | cut -d' ' -f1)"
@@ -114,7 +117,11 @@ sudo install -m 0644 "$scratch/$probe" "/run/systemd/system/$probe"
 probe_created=1
 sudo systemctl daemon-reload
 stage=namespace-probe
-sudo systemctl start "$probe"
+if ! sudo systemctl start "$probe"; then
+  sudo systemctl show "$probe" -p Result -p ExecMainCode -p ExecMainStatus -p ActiveState -p SubState >&2 || true
+  sudo journalctl -u "$probe" -b --no-pager -n 40 -o cat >&2 || true
+  exit 1
+fi
 # The probe is Type=oneshot with a bounded start and retained exit state.
 [[ "$(systemctl show "$probe" -p SubState --value)" == exited ]]
 [[ "$(systemctl show "$probe" -p Result --value)" == success ]]
