@@ -1,0 +1,7 @@
+# Video owner review database and gateway mode
+
+Candidate only. Explicit `--multimedia-video-review` preserves existing text/image modes and video intake, adds exact owner-only video review/media routes and closes independent DB clients on startup failure/shutdown. No new MCP tool or video publish route. Existing text/image publication remains unchanged. The mode requires private `~/.smm-video-review/video-review.json` with independent database credentials and publicationEnabled:false.
+
+Separate local Mongo database smm_video_review (127.0.0.1:27018), two collection-specific users, only find/insert/listIndexes. Immutable drafts expire after at most 15 minutes; durable review records have no TTL. The one-shot new database provisioner generates secrets locally in a newly created mode 0700 directory and never prints credentials. Requires existing owner-local admin credential file, explicit --provision-new-database, rejects existing database/user/role evidence; incomplete state is preserved for recovery, no automatic retry. Authenticated disposable CI test checks allowed operations, cross-collection and cross-database denial, update/delete/index denial. No live provisioning or gateway restart in this commit.
+
+Still required: trusted creation from a validated and uploaded video, real MP4 browser playback, owner execution authorization and durable submission. Review alone never authorizes a video post. Do not mount in production before provisioning and explicit reviewed rollout.

@@ -172,3 +172,37 @@ test('disposable Mongo: provision exact new multimedia database roles and deny c
     console.log('MULTIMEDIA_AUTHENTICATED_EXACT_ROLE_PROVISIONING_OK');
   }finally{await Promise.allSettled(clients.map(c=>c.close()));await admin.close();}
 });
+
+test('disposable Mongo: isolated video draft and review roles deny update, cross-access and image DB access',{timeout:90000},async()=>{
+  const {provisionNewVideoReviewDatabase}=await import('../scripts/provision-video-review-mongo.ts');
+  const {VIDEO_DB_ROLES,VIDEO_UNIFIED_DB,assertVideoDbAuthority}=await import('../src/storage/video-unified-mongo.ts');
+  const {VideoDraftStore,connectVideoDraftPort,VIDEO_DRAFT_COLLECTION}=await import('../src/storage/video-draft-storage.ts');
+  const {VideoReviewLedger,connectVideoReviewPort,VIDEO_REVIEW_COLLECTION}=await import('../src/storage/video-review-ledger.ts');
+  const admin=await readyAdmin(),clients=[];
+  try{
+    const secrets={drafts:randomBytes(32).toString('hex'),reviews:randomBytes(32).toString('hex')};
+    await provisionNewVideoReviewDatabase(admin,secrets);
+    await assert.rejects(provisionNewVideoReviewDatabase(admin,secrets));
+    for(const [k,r] of Object.entries(VIDEO_DB_ROLES)){
+      const c=client(r.user,secrets[k],VIDEO_UNIFIED_DB);clients.push(c);await c.connect();
+      const db=c.db(VIDEO_UNIFIED_DB);
+      assertVideoDbAuthority(await db.command({connectionStatus:1,showPrivileges:true}),k);
+      const other=Object.values(VIDEO_DB_ROLES).find(x=>x.collection!==r.collection);
+      await denied(()=>db.command({find:other.collection,filter:{}}));
+      await denied(()=>db.command({insert:other.collection,documents:[{_id:'forbidden'}]}));
+      await denied(()=>db.command({update:r.collection,updates:[{q:{},u:{$set:{executionEligible:true}}}]}));
+      await denied(()=>db.command({delete:r.collection,deletes:[{q:{},limit:1}]}));
+      await denied(()=>db.command({createIndexes:r.collection,indexes:[{key:{forbidden:1},name:'forbidden'}]}));
+      await denied(()=>c.db(IMAGE_UNIFIED_DB).command({find:IMAGE_DRAFT_COLLECTION,filter:{}}));
+    }
+    const now=Date.now(),p={schema:'linkedin-single-video-v1',workspaceId:workspace,draftId:randomUUID(),planId:randomUUID(),accountId:'linkedin-personal:'+'a'.repeat(64),revision:1,title:'Synthetic',text:'Full caption',visibility:'PUBLIC',expiresAt:now+120000,video:{sha256:'b'.repeat(64),byteLength:32}};
+    const drafts=new VideoDraftStore(await connectVideoDraftPort(clients[0].db(VIDEO_UNIFIED_DB).collection(VIDEO_DRAFT_COLLECTION)),()=>now);
+    const reviews=new VideoReviewLedger(await connectVideoReviewPort(clients[1].db(VIDEO_UNIFIED_DB).collection(VIDEO_REVIEW_COLLECTION)));
+    await drafts.create(p);
+    assert.deepEqual(await drafts.read(workspace,p.draftId,p.planId),p);
+    const e={workspaceId:workspace,draftId:p.draftId,planId:p.planId,accountId:p.accountId,hash:'c'.repeat(64),planHash:'d'.repeat(64),sha256:p.video.sha256,byteLength:p.video.byteLength,expiresAt:p.expiresAt,reviewedAt:now,reviewedBy:'smm-owner',executionEligible:false};
+    await reviews.record(e);await assert.rejects(reviews.record(e));
+    assert.equal((await reviews.receipt(workspace,p.draftId,p.planId)).executionEligible,false);
+    console.log('VIDEO_REVIEW_DATABASE_LEAST_PRIVILEGE_OK');
+  }finally{await Promise.allSettled(clients.map(c=>c.close()));await admin.close();}
+});
