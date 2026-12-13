@@ -66,7 +66,7 @@ PY
 [[ ! -e /run/smm-video-intake.sock && ! -L /run/smm-video-intake.sock ]]
 [[ ! -e /etc/smm-video-intake/video-intake-approval.json && ! -L /etc/smm-video-intake/video-intake-approval.json ]]
 [[ ! -e /home/ubuntu/.smm-public-connection/routine-video.json && ! -L /home/ubuntu/.smm-public-connection/routine-video.json ]]
-rm -- "$state/approval.expected" "$state/policy.expected" "$state/expire.sh" "$state/cleanup.lock"
+rm -f -- "$state/approval.expected" "$state/policy.expected" "$state/expire.sh" "$state/cleanup.lock"
 rmdir "$state"
 echo VIDEO_RECEIVE_WINDOW_CLOSED
 echo VIDEO_MEDIA_AND_JOURNALS_RETAINED
