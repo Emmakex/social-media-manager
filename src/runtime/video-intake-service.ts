@@ -1,0 +1,47 @@
+// Copyright (c) 2026 Eduardo Yauri. All rights reserved.
+// Fixed-path production intake worker. Receive-only; no provider credentials,
+// external network, decoder dispatch or publication. Installed disabled.
+import { createReadStream } from 'node:fs';
+import { lstat } from 'node:fs/promises';
+import { PassThrough } from 'node:stream';
+import { openVideoIntakeApprovalCandidate } from './video-intake-approval.ts';
+import { openVideoIntakeAdmissionsCandidate } from './video-intake-admissions.ts';
+import { acceptInstalledVideoIntakeCandidate } from './video-intake-handler.ts';
+import { inspectVideoIntakeCandidate } from './video-private-intake.ts';
+import { inspectLockedVideoStorageCandidate } from './video-installed-storage.ts';
+const root='/var/lib/smm-video-broker';
+const authority='/etc/smm-video-intake';
+function deny():never{throw Error('VIDEO_INTAKE_SERVICE_REJECTED');}
+async function run(){
+  const uid=process.getuid?.();
+  if(!uid||uid===65534||process.argv.length!==2)deny();
+  await inspectLockedVideoStorageCandidate();
+  if((await inspectVideoIntakeCandidate(root)).state!=='empty')deny();
+  // Missing approval denies before opening the ledger or reading socket bytes.
+  const grant=await openVideoIntakeApprovalCandidate(authority);
+  const ledgerStat=await lstat(root+'/video-intake-admissions.sqlite');
+  if(!ledgerStat.isFile()||ledgerStat.uid!==uid||ledgerStat.nlink!==1||(ledgerStat.mode&0o7777)!==0o600)deny();
+  const ledger=await openVideoIntakeAdmissionsCandidate(root);
+  const controller=new AbortController();
+  const input=new PassThrough({highWaterMark:64*1024});
+  const fd=createReadStream('',{fd:0,autoClose:false,highWaterMark:64*1024});
+  input.on('error',()=>{});
+  const abort=()=>{controller.abort();input.destroy();fd.destroy();};
+  fd.on('error',abort);
+  let idle:ReturnType<typeof setTimeout>|undefined;
+  const reset=()=>{if(idle)clearTimeout(idle);idle=setTimeout(abort,10000);};
+  const total=setTimeout(abort,Math.max(1,Math.min(120000,grant.expiresAt-Date.now())));
+  try{
+    const approved=await grant.consume(ledger);
+    reset();
+    fd.on('data',reset);
+    fd.once('end',()=>{if(idle)clearTimeout(idle);});
+    fd.pipe(input);
+    await acceptInstalledVideoIntakeCandidate(input,approved,grant.check,controller.signal);
+    if(controller.signal.aborted)deny();
+    await new Promise<void>((ok,fail)=>process.stdout.write(JSON.stringify({
+      version:1,state:'queued',decoderVerified:false,publicationEnabled:false
+    }),e=>e?fail(e):ok()));
+  }finally{clearTimeout(total);if(idle)clearTimeout(idle);fd.unpipe(input);input.destroy();fd.destroy();ledger.close();}
+}
+try{await run();}catch{console.error('VIDEO_INTAKE_SERVICE_REJECTED');process.exitCode=1;}
