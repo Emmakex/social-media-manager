@@ -79,15 +79,29 @@ export async function startVideoIntakeSocketCandidate(socketRoot:string,stateRoo
     await new Promise<void>(ok=>server.close(()=>ok()));await task;
   }});
 }
-export async function sendVideoIntakeSocketCandidate(socketRoot:string,approved:Approved,body:AsyncIterable<Uint8Array>){
+export async function sendVideoIntakeSocketCandidate(socketRoot:string,approved:Approved,body:AsyncIterable<Uint8Array>,signal?:AbortSignal){
+  return sendToVideoSocketCandidate(await endpoint(socketRoot),approved,body,signal);
+}
+// Fixed installed endpoint; no caller-selected path or destination.
+export async function sendInstalledVideoIntakeCandidate(approved:Approved,body:AsyncIterable<Uint8Array>,signal?:AbortSignal){
+  const root=await lstat('/run');
+  if(await realpath('/run')!=='/run'||!root.isDirectory()||root.uid!==0||(root.mode&0o022)!==0||!process.getuid?.()||process.getuid()===65534)deny();
+  return sendToVideoSocketCandidate('/run/smm-video-intake.sock',approved,body,signal);
+}
+async function sendToVideoSocketCandidate(path:string,approved:Approved,body:AsyncIterable<Uint8Array>,signal?:AbortSignal){
   const header=parseVideoIntakeHeaderCandidate({version:1,operation:'receive',...approved});
-  const path=await endpoint(socketRoot);await checkSocket(path);
+  await checkSocket(path);
+  if(signal?.aborted)deny();
   const socket=createConnection({path,allowHalfOpen:true});
   socket.on('error',()=>{});
-  const timer=setTimeout(()=>socket.destroy(),120_000);
-  socket.setTimeout(10_000,()=>socket.destroy());
+  const controller=new AbortController();
+  const abort=()=>{controller.abort();socket.destroy();};
+  const timer=setTimeout(abort,120_000);
+  socket.setTimeout(10_000,abort);
+  signal?.addEventListener('abort',abort,{once:true});
+  if(signal?.aborted)abort();
   try{
-    await once(socket,'connect');
+    await once(socket,'connect',{signal:controller.signal});
     const response=(async()=>{
       const chunks:Buffer[]=[];let n=0;
       for await(const b of socket){n+=b.length;if(n>VIDEO_WORKER_MESSAGE_MAX)deny();chunks.push(Buffer.from(b));}
@@ -96,7 +110,7 @@ export async function sendVideoIntakeSocketCandidate(socketRoot:string,approved:
     // Observe rejection immediately even while the sender is backpressured.
     response.catch(()=>{socket.destroy();});
     async function write(b:Uint8Array){
-      if(socket.destroyed)deny();
+      if(controller.signal.aborted||socket.destroyed)deny();
       await new Promise<void>((ok,fail)=>socket.write(b,e=>e?fail(e):ok()));
     }
     await write(encodeVideoIntakeHeaderCandidate(header));
@@ -106,8 +120,8 @@ export async function sendVideoIntakeSocketCandidate(socketRoot:string,approved:
       for(let off=0;off<b.length;off+=64*1024)await write(b.subarray(off,off+64*1024));
       n+=b.byteLength;
     }
-    if(n!==header.byteLength)deny();
+    if(controller.signal.aborted||n!==header.byteLength)deny();
     socket.end();
     return await response;
-  }catch{deny();}finally{clearTimeout(timer);socket.destroy();}
+  }catch{deny();}finally{clearTimeout(timer);signal?.removeEventListener('abort',abort);socket.destroy();}
 }
