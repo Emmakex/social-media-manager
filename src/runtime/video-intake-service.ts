@@ -38,7 +38,7 @@ async function run(){
     const approved=await grant.consume(ledger);
     const pending=await beginVideoIntakeRecoveryCandidate(root);
     reset();
-    fd.on('data',(b:Buffer)=>{received+=b.byteLength;reset();});
+    fd.on('data',b=>{received+=typeof b==='string'?Buffer.byteLength(b):b.byteLength;reset();});
     fd.once('end',()=>{if(reason==='unspecified')reason='input-eof';if(idle)clearTimeout(idle);});
     fd.pipe(input);
     await acceptInstalledVideoIntakeCandidate(input,approved,grant.check,controller.signal);
