@@ -1,0 +1,5 @@
+# Owner video playback HTTP candidate
+
+The existing review-only screen now optionally embeds a native MP4 player. Without a trusted preview port, the previous metadata-only screen remains unchanged. The player URL contains only draft/plan IDs and the review hash; session cookies are never in the URL. The exact same-origin media route requires the owner session and a bounded Range request, rejects duplicate/sensitive headers, cross-site requests and wrong Host, propagates client disconnect, and returns private no-store partial bytes. Review approval is independent of playback and no publication is enabled.
+
+An isolated loopback HTTP test verifies range bytes, headers, session, cross-origin rejection and unchanged review challenge. It uses synthetic bytes, not real browser decoding. Neither the new route dispatcher nor the optional preview port is mounted in the production public gateway. A separate least-privilege broker socket, real browser playback with MP4, large-video performance and deployment tests remain mandatory.
