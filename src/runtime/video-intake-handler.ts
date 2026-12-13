@@ -14,7 +14,8 @@ export async function acceptVideoIntakeCandidate(root:string,input:Readable,appr
   let frame:Awaited<ReturnType<typeof readVideoIntakeFrameCandidate>>|undefined;
   const check=async()=>{
     if(signal?.aborted)deny();
-    await authorize();await checkStorage();
+    try{await authorize();}catch{console.error('VIDEO_INTAKE_CHECK_FAILED authority');deny();}
+    try{await checkStorage();}catch{console.error('VIDEO_INTAKE_CHECK_FAILED storage');deny();}
     if(signal?.aborted)deny();
   };
   try{
