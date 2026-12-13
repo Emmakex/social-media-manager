@@ -75,9 +75,16 @@ test('operator approval survives a real controlling terminal and foreground time
 import os,pty,select,shlex,signal,sys,time,pwd,subprocess,tempfile
 node=sys.argv[1]
 js="import {createInterface} from 'node:readline/promises'; console.log('REVIEW_FIXTURE'); const r=createInterface({input:process.stdin,output:process.stdout}); const answer=await r.question('APPROVAL_FIXTURE: '); r.close(); if(answer!=='APPROVE FIXTURE')process.exit(9); console.log('APPROVAL_READ_OK');"
+lockdir=tempfile.TemporaryDirectory()
+args=['/usr/bin/timeout','--foreground','--signal=TERM','--kill-after=1s','4s',node,'--input-type=module','-e',js]
+# Exercise the nested operator chain when noninteractive sudo is available.
+# Otherwise the same real controlling-terminal test still runs unprivileged.
+if os.path.exists('/usr/bin/sudo') and subprocess.run(['/usr/bin/sudo','-n','true'],stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL).returncode==0:
+    user=pwd.getpwuid(os.getuid()).pw_name
+    args=['/usr/bin/sudo','-n','/usr/bin/flock','-n',os.path.join(lockdir.name,'broker.lock'),'/usr/sbin/runuser','--pty','-u',user,'--']+args
 pid,fd=pty.fork()
 if pid==0:
-    command=shlex.join(['/usr/bin/timeout','--foreground','--signal=TERM','--kill-after=1s','4s',node,'--input-type=module','-e',js])
+    command=shlex.join(args)
     os.execl('/bin/bash','bash','-c',command+'; rc=$?; echo FINISHED:$rc; exit "$rc"')
 out=b''; sent=False
 try:
@@ -96,7 +103,7 @@ try:
 finally:
     try:os.kill(pid,signal.SIGKILL)
     except ProcessLookupError:pass
-    os.waitpid(pid,0);os.close(fd)
+    os.waitpid(pid,0);os.close(fd);lockdir.cleanup()
 `;
   const r=spawnSync('python3',['-I','-B','-c',py,process.execPath],{encoding:'utf8',timeout:12000});
   assert.equal(r.status,0,r.stderr);
