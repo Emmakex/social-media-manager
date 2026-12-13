@@ -8,6 +8,7 @@ export LC_ALL=C SYSTEMD_PAGER=cat
 repo="$(git rev-parse --show-toplevel)"
 old=e1743135d515e4435d5ec2bccee676bb1754d23c
 new=9e21635468dfa762b369f951fc327d7d3ef9b43f
+test_rev=f2ecb91e1570179dc0a9fd9adf7bd6ba4300d8f8
 base=/opt/smm-video-intake
 state=/var/lib/smm-video-broker
 lock=/var/lib/smm-video-capacity/locks/broker.lock
@@ -95,8 +96,9 @@ done
 check_disabled
 # Test the new descriptor behavior with the same system Node binary used by the worker.
 # The pinned tests are synthetic and use a local socketpair; no real attachment.
-[[ "$(git -C "$repo" show "$new:test/video-socket-input.test.ts" | sha256sum | cut -d' ' -f1)" == "$(sha256sum "$repo/test/video-socket-input.test.ts" | cut -d' ' -f1)" ]]
-git -C "$repo" diff --quiet "$new" HEAD -- src test/video-socket-input.test.ts
+[[ "$(git -C "$repo" show "$test_rev:test/video-socket-input.test.ts" | sha256sum | cut -d' ' -f1)" == "$(sha256sum "$repo/test/video-socket-input.test.ts" | cut -d' ' -f1)" ]]
+git -C "$repo" diff --quiet "$new" HEAD -- src
+git -C "$repo" diff --quiet "$test_rev" HEAD -- test/video-socket-input.test.ts
 /usr/bin/node --experimental-strip-types --test "$repo/test/video-socket-input.test.ts"
 changed=1
 for p in "$addition" "${updates[@]}"; do
