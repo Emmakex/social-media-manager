@@ -2,6 +2,7 @@
 // Unmounted upload-only HTTPS transport. No Posts endpoint, redirect, retry,
 // proxy, refresh, arbitrary destinations or credential forwarding to upload URLs.
 import { request as httpsRequest } from 'node:https';
+import { encodeLinkedInCommentary } from './linkedin-little-text.ts';
 import { prepareVideoInitializeCandidate,parseVideoInitialization,prepareVideoFinalizeCandidate,
   classifyVideoAvailability,VIDEO_VERSION,type PartObservation } from './linkedin-rest-video-contract.ts';
 type Input=Readonly<{url:string;method:'POST'|'PUT'|'GET';headers:Readonly<Record<string,string>>;body:string|Buffer|null}>;
@@ -163,13 +164,7 @@ export async function probeUploadedVideoAvailabilityCandidate(owner:string,video
 
 // Separate one-shot post transport; upload transport remains upload-only.
 // Only the exact reviewed video payload is accepted by the controller.
-// Encode human-reviewed commentary as LinkedIn little Text. Preserve deliberate
-// standalone hashtags, but treat all other reserved punctuation as plain text.
-// https://learn.microsoft.com/en-us/linkedin/marketing/community-management/shares/little-text-format
-export function encodeVideoPostCommentary(text:string){
-  return text.replace(/(^|\s)(#[\p{L}\p{N}]+)(?=\s|$)|[|{}@\[\]()<>#\\*_~]/gu,
-    (match,prefix:string|undefined,tag:string|undefined)=>tag!==undefined?(prefix??'')+tag:'\\'+match);
-}
+export const encodeVideoPostCommentary=encodeLinkedInCommentary;
 export function buildVideoPostPayload(owner:string,video:string,commentary:string,title:string){
   if(!/^urn:li:person:[A-Za-z0-9_-]{1,128}$/.test(owner)||!/^urn:li:video:[A-Za-z0-9_-]{1,128}$/.test(video)||
      typeof commentary!=='string'||!commentary.trim()||Array.from(commentary).length>3000||

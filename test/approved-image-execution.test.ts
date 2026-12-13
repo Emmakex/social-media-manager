@@ -17,7 +17,7 @@ test('general coordinator consumes one claim, sends only bound requests and stop
     let now=initial,reads=0;const clock=()=>now;
     const bytes=Buffer.from('normalized image fixture');
     const plan=parseImagePlan({schema:'linkedin-single-image-v1',workspaceId:workspace,accountId,revision:1,draftId:randomUUID(),planId:randomUUID(),
-      text:'Exact text',visibility:'PUBLIC',expiresAt:now+120000,image:{assetId:randomUUID(),sha256:createHash('sha256').update(bytes).digest('hex'),byteLength:bytes.length,mime:'image/jpeg',width:16,height:16,altText:'Exact ALT'}});
+      text:'Escenora | Exact text\n\n#Escenora',visibility:'PUBLIC',expiresAt:now+120000,image:{assetId:randomUUID(),sha256:createHash('sha256').update(bytes).digest('hex'),byteLength:bytes.length,mime:'image/jpeg',width:16,height:16,altText:'Exact ALT'}});
     const hash=imagePlanHash(plan),q={draftId:plan.draftId,planId:plan.planId,hash};
     const review:ImageReviewRecord={_id:plan.planId,draftId:plan.draftId,workspaceId:workspace,accountId,approvedBy:'smm-owner',hash,
       imageSha256:plan.image.sha256,approvedAt:now-1000,expiresAt:plan.expiresAt,schema:'linkedin-image-review-v1',state:'reviewed',executionEligible:false};
@@ -50,7 +50,7 @@ test('general coordinator consumes one claim, sends only bound requests and stop
         assert.equal(r.headers['linkedin-version'],'202610');reads++;return reply(200,{id:image,owner,status:scenario==='pending'||scenario==='pending-revoked'||(scenario==='pending-then-available'&&reads===1)?'PROCESSING':'AVAILABLE'});
       }
       assert.equal(stage,'submitting');assert.equal(r.url,'https://api.linkedin.com/rest/posts');assert.equal(r.headers['linkedin-version'],'202610');
-      const body=JSON.parse(r.body.toString());assert.equal(body.commentary,plan.text);assert.deepEqual(body.content,{media:{id:image,altText:plan.image.altText}});
+      const body=JSON.parse(r.body.toString());assert.equal(body.commentary,'Escenora \\| Exact text\n\n#Escenora');assert.deepEqual(body.content,{media:{id:image,altText:plan.image.altText}});
       if(scenario==='unknown')throw Error('socket lost');
       return reply(201,null,'urn:li:share:123');
     },clock)});

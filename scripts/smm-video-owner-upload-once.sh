@@ -66,7 +66,7 @@ for p in src/runtime/video-owner-upload-cli.ts src/runtime/video-owner-upload.ts
   src/providers/linkedin-enrollment-reader.ts src/providers/linkedin-vault.ts \
   src/providers/linkedin-identity.ts src/providers/linkedin-video-upload-sequence.ts \
   src/providers/linkedin-video-upload-https.ts src/providers/linkedin-rest-video-contract.ts \
-  src/providers/chatgpt-video-stage.ts; do
+  src/providers/linkedin-little-text.ts src/providers/chatgpt-video-stage.ts; do
   sudo install -D -m 0444 "$repo/$p" "$lab/app/$p"
   git -C "$repo" show "$rev:$p" | sudo cmp -s - "$lab/app/$p"
 done

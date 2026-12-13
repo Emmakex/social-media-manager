@@ -2,6 +2,7 @@
 // Unmounted asset-only transport. One new HTTPS connection per request.
 // No fetch/redirect/proxy/retry layer, no Posts, GET image, refresh or deletion.
 import { request as httpsRequest } from 'node:https';
+import { encodeLinkedInCommentary } from './linkedin-little-text.ts';
 import { createHash } from 'node:crypto';
 import { createApprovedImageSequence } from './linkedin-approved-image-sequence.ts';
 import { verifyLinkedInMember,parseCredentials,type Credentials } from './linkedin-identity.ts';
@@ -254,7 +255,7 @@ export function createIssuedPostRequestPolicy(target:PostTarget,exchange:Exchang
     !commentary.trim()||Array.from(commentary).length>3000||!altText.trim()||Array.from(altText).length>1000||
     !Number.isSafeInteger(expiresAt)||expiresAt<=now()||expiresAt-now()>600000)throw Error('post target denied');
   const owner='urn:li:person:'+subject;
-  const expectedBody=JSON.stringify({author:owner,commentary,visibility:'PUBLIC',
+  const expectedBody=JSON.stringify({author:owner,commentary:encodeLinkedInCommentary(commentary),visibility:'PUBLIC',
     distribution:{feedDistribution:'MAIN_FEED',targetEntities:[],thirdPartyDistributionChannels:[]},
     content:{media:{id:image,altText}},lifecycleState:'PUBLISHED',isReshareDisabledByAuthor:false});
   const steps=[[introspection,'POST'],[userinfo,'GET'],['https://api.linkedin.com/rest/images/'+encodeURIComponent(image),'GET'],['https://api.linkedin.com/rest/posts','POST']] as const;

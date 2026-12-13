@@ -11,7 +11,7 @@ const url='https://www.linkedin.com/dms-uploads/opaque/path/other/final?cap=fixt
 function fixture(mime:'image/png'|'image/jpeg'='image/png'){
   let now=now0;const bytes=Buffer.from(mime==='image/png'?'normalized PNG fixture':'normalized JPEG fixture');
   const plan=parseImagePlan({schema:'linkedin-single-image-v1',workspaceId:'smm-owner-workspace',accountId,
-    draftId:'12345678-1234-4234-8234-123456789abc',planId:'22345678-1234-4234-8234-123456789abc',revision:1,text:'Texto exacto aprobado',visibility:'PUBLIC',expiresAt:now+120000,
+    draftId:'12345678-1234-4234-8234-123456789abc',planId:'22345678-1234-4234-8234-123456789abc',revision:1,text:'Escenora | Texto exacto aprobado\n\n#Escenora',visibility:'PUBLIC',expiresAt:now+120000,
     image:{assetId:'32345678-1234-4234-8234-123456789abc',sha256:createHash('sha256').update(bytes).digest('hex'),byteLength:bytes.length,mime,width:16,height:16,altText:'ALT exacto'}});
   const input={plan,approvedHash:imagePlanHash(plan),bytes,identity};
   const sequence=createApprovedImageSequence(input,()=>now);
@@ -36,7 +36,7 @@ test('arbitrary approved normalized PNG/JPEG plan produces exact versioned seque
     s.observeAvailability(f.available);f.available.body.id='urn:li:image:OTHER';
     const post=s.post();assert.equal(post.url,'https://api.linkedin.com/rest/posts');assert.equal(post.publicationEnabled,false);
     assert.deepEqual(JSON.parse(post.body).content,{media:{id:image,altText:f.plan.image.altText}});
-    assert.equal(JSON.parse(post.body).commentary,f.plan.text);
+    assert.equal(JSON.parse(post.body).commentary,'Escenora \\| Texto exacto aprobado\n\n#Escenora');
     for(const request of [init,put,get,post])assert.equal(Object.hasOwn(request.headers,'authorization'),false);
     f.setNow(f.plan.expiresAt+1);
     const r=s.observePost({status:201,redirected:false,body:null,restliId:'urn:li:share:123'});
