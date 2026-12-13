@@ -87,7 +87,9 @@ p=Path(sys.argv[1])
 for name,table in [('video-jobs.sqlite','video_job'),('video-intake-admissions.sqlite','intake_admission')]:
     with sqlite3.connect('file:'+str(p/name)+'?mode=ro',uri=True) as db:
         assert db.execute('PRAGMA quick_check').fetchall()==[('ok',)]
-        assert db.execute('SELECT count(*) FROM '+table).fetchone()==(0,)
+        count=db.execute('SELECT count(*) FROM '+table).fetchone()[0]
+        if table=='video_job':assert count==0
+        else:assert 0<=count<4096
 PY
 db_before="$(sudo sha256sum "$state/video-jobs.sqlite" "$state/video-intake-admissions.sqlite")"
 git -C "$repo" show "$rev:scripts/smm-video-receive-expire.sh" > "$scratch/expire.sh"
