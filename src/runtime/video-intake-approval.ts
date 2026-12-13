@@ -21,7 +21,7 @@ export function parseVideoIntakeApprovalCandidate(v:unknown,now:number){
      issuedAt>now||expiresAt<=now||expiresAt-issuedAt>VIDEO_APPROVAL_MAX_MS)deny();
   return Object.freeze({version:1 as const,purpose:'receive-only' as const,approvalId,sha256,byteLength,issuedAt,expiresAt});
 }
-type Approval=ReturnType<typeof parseVideoIntakeApprovalCandidate>;
+export type Approval=ReturnType<typeof parseVideoIntakeApprovalCandidate>;
 async function read(root:string,now:()=>number,owner:number){
   const d=await lstat(root);
   if(resolve(root)!==root||await realpath(root)!==root||!d.isDirectory()||d.uid!==owner||
@@ -55,5 +55,15 @@ export async function openVideoIntakeApprovalCandidate(root:string,now=Date.now,
     catch{revoked=true;deny();}
   }
   const approved:Pick<Approval,'sha256'|'byteLength'>=Object.freeze({sha256:first.approval.sha256,byteLength:first.approval.byteLength});
-  return Object.freeze({approved,expiresAt:first.approval.expiresAt,check});
+  // The durable ledger is trusted local code, never a remote callback.
+  let attempted=false;
+  async function consume(ledger:{consume(raw:unknown):{consumed:true;publicationEnabled:false}}){
+    if(attempted)deny();attempted=true;
+    await check();
+    const r=ledger.consume(first.approval);
+    if(r.consumed!==true||r.publicationEnabled!==false)deny();
+    await check();
+    return approved;
+  }
+  return Object.freeze({approved,expiresAt:first.approval.expiresAt,check,consume});
 }
