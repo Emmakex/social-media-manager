@@ -4,7 +4,7 @@
 import { type Readable } from 'node:stream';
 import { readVideoIntakeFrameCandidate,type VideoIntakeHeader } from './video-intake-frame.ts';
 import { receiveVideoIntakeCandidate } from './video-private-intake.ts';
-import { inspectLockedVideoStorageCandidate } from './video-installed-storage.ts';
+import { inspectLockedVideoStorageCandidate,inspectInstalledVideoStorageCandidate } from './video-installed-storage.ts';
 import { type VideoWorkerRequest } from './video-worker-contract.ts';
 type Approved=Readonly<{sha256:string;byteLength:number}>;
 type Check=()=>Promise<void>;
