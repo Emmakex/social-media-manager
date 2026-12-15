@@ -29,7 +29,7 @@ finish(){
   if [[ "$success" != 1 ]]; then
     for name in "${created[@]}"; do
       dest="/etc/systemd/system/$name@.service.d/90-smm-bounded-lock.conf"
-      if sudo cmp -s "$work/$name.conf" "$dest"; then sudo rm -- "$dest"; else echo "ROLLBACK_CONFLICT=$dest" >&2; fi
+      if sudo cmp -s "$work/$name.conf" "$dest"; then sudo rm -- "$dest"; sudo rmdir -- "$(dirname "$dest")"; else echo "ROLLBACK_CONFLICT=$dest" >&2; fi
     done
     if (("${#created[@]}")); then sudo systemctl daemon-reload; fi
   fi
