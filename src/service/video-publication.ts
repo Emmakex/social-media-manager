@@ -82,6 +82,7 @@ export function createVideoPublication(d:Deps){
       const access=await authorize(a,false),g=await d.store.readGrant(planId),i=await d.resolveIdentity();
       if(g.accountId!==i.accountId||g.owner!==i.owner)deny();
       let v=await d.store.status(g);
+      let approvedGate:VideoPublicationGate|undefined;
       let approval:Readonly<{draftId:string;planId:string;hash:string;expiresAt:number}>|undefined;
       // A receipt is readable with read scope even after expiry. Only the
       // owner with apply scope may recover a CURRENT, unconsumed grant hash.
@@ -93,6 +94,7 @@ export function createVideoPublication(d:Deps){
           await d.store.unused(g);
           const fresh=await d.store.readGrant(planId);
           if(JSON.stringify(fresh)!==JSON.stringify(g))deny();
+          approvedGate=s.gate;
           approval=Object.freeze({draftId:g.draftId,planId,hash:g.hash,expiresAt:g.expiresAt});
         }catch{/* stale, revoked, changed or uncertain approval: disclose no hash */}
       }
@@ -102,7 +104,7 @@ export function createVideoPublication(d:Deps){
       if(approval){
         try{
           const gate=await d.gate();
-          if(gate.epoch!==g.epoch||g.approvedAt<gate.createdAfter||g.approvedAt>now())approval=undefined;
+          if(JSON.stringify(gate)!==JSON.stringify(approvedGate)||g.approvedAt>now())approval=undefined;
         }catch{approval=undefined;}
       }
       if(v.state!=='not-started'||busy||!freshAccess.scopes.includes('social:apply')||g.expiresAt<=now())approval=undefined;
