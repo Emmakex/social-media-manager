@@ -11,7 +11,8 @@ Type=exec
 User=smm-video-broker
 Group=smm-video-broker
 WorkingDirectory=/opt/smm-video-cleanup
-ExecStart=/usr/bin/flock -n -E 75 /var/lib/smm-video-capacity/locks/broker.lock /usr/bin/node --experimental-strip-types /opt/smm-video-cleanup/src/runtime/video-cleanup-service.ts
+# Bounded local lock wait; no repeat of cleanup authority or deletion.
+ExecStart=/usr/bin/flock -w 3 -E 75 /var/lib/smm-video-capacity/locks/broker.lock /usr/bin/node --experimental-strip-types /opt/smm-video-cleanup/src/runtime/video-cleanup-service.ts
 StandardInput=socket
 StandardOutput=socket
 StandardError=journal
