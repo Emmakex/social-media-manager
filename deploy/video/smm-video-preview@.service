@@ -10,7 +10,8 @@ Type=exec
 User=smm-video-broker
 Group=smm-video-broker
 WorkingDirectory=/opt/smm-video-preview
-ExecStart=/usr/bin/flock -n -E 75 /var/lib/smm-video-capacity/locks/broker.lock /usr/bin/node --experimental-strip-types /opt/smm-video-preview/src/runtime/video-preview-service.ts
+# Bounded local lock wait: the periodic decoder check must not abort a reader.
+ExecStart=/usr/bin/flock -w 3 -E 75 /var/lib/smm-video-capacity/locks/broker.lock /usr/bin/node --experimental-strip-types /opt/smm-video-preview/src/runtime/video-preview-service.ts
 StandardInput=socket
 StandardOutput=socket
 StandardError=journal
