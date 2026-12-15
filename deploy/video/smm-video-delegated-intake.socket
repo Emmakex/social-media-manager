@@ -1,0 +1,21 @@
+# Staged disabled until independent receive-only approval and gateway integration.
+[Unit]
+Description=Private SMM delegated video intake socket
+RequiresMountsFor=/var/lib/smm-video-broker/input
+ConditionPathIsMountPoint=/var/lib/smm-video-broker/input
+ConditionPathExists=/etc/smm-video-intake/delegated-receive.json
+
+[Socket]
+ListenStream=/run/smm-video-delegated-intake.sock
+Accept=yes
+SocketUser=ubuntu
+SocketGroup=root
+SocketMode=0600
+RemoveOnStop=yes
+MaxConnections=1
+Backlog=1
+TriggerLimitIntervalSec=60s
+TriggerLimitBurst=8
+
+[Install]
+WantedBy=sockets.target

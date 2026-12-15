@@ -1,0 +1,7 @@
+# Durable private video broker candidate
+
+The broker joins the existing SQLite journal and same-UID Unix socket. Submission records a single exact request; dispatch invokes the socket explicitly and atomically claims that exact request before calling an injected trusted executor. No claim token crosses the socket. Completion validates the exact receipt and commits it before returning the reply. A lost reply after commit is reconciled by reading the journal; it is never a reason to repeat execution. Failure, cancellation or malformed receipt retains the claim until independently verified recovery. No automatic release, retry, native decoder import or publication authority.
+
+Four integration tests use real Unix connections and SQLite, including mismatched requests, replay, reopening the database, ambiguous execution failure and invalid receipts. The fourth generates a two-second synthetic MP4 and executes the native validator through an injected test adapter if FFmpeg is installed. This test is intentionally local and not a systemd sandbox certification; production must not run native decoders inside the gateway.
+
+No permanent systemd adapter, immutable per-job mount, OS-verified child termination, authenticated cross-UID handoff, real attachment download, owner-bound MCP registration or physical cleanup is added. A trusted controller must orchestrate these separately. The broker does not create background work on submit and its dispatch must run outside the public MCP request lifetime. Existing production image and text paths are unchanged.

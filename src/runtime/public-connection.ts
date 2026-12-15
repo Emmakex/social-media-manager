@@ -16,6 +16,13 @@ import { readIntegratedMediaConfig } from './integrated-media-config.ts';
 import { selectUnifiedImageRoute } from './image-unified-routing.ts';
 import { createGatewayMediaRuntime } from './media-runtime.ts';
 import { retrieveChatGPTImage } from '../providers/chatgpt-image-download.ts';
+import { createInstalledVideoReceiveService } from './video-receive-installed.ts';
+import { createVideoIntakeExecutorCandidate } from '../service/video-intake-executor.ts';
+import { requestInstalledVideoStatusCandidate } from './video-status-transport.ts';
+import { readVideoReviewConfig } from './video-review-config.ts';
+import { connectUnifiedVideoMongo } from '../storage/video-unified-mongo.ts';
+import { createInstalledOwnerVideoReviewComposition } from '../service/owner-video-composition.ts';
+import { isOwnerVideoRoute,dispatchOwnerVideoCandidate } from './owner-video-ingress-candidate.ts';
 import { startOAuthHttpLab } from '../mcp/oauth-http-lab.ts';
 import { LinkedInDraftService } from '../service/linkedin-drafts.ts';
 import { connectDraftStorage,parseDraftDatabaseUri } from '../storage/linkedin-draft-storage.ts';
@@ -102,7 +109,15 @@ async function body(req:IncomingMessage){
   for await(const part of req){const b=Buffer.from(part);size+=b.length;if(size>maxBody)throw Error('body limit');chunks.push(b);}
   return Buffer.concat(chunks);
 }
-export async function startPublicConnection(dir:string,caPath:string,port=18081,mode:ConnectionMode='status',ownerReview=false,fileProbe=false){
+export async function startPublicConnection(dir:string,caPath:string,port=18081,mode:ConnectionMode='status',ownerReview=false,fileProbe=false,videoReferenceProbe=false,videoStatus=false,videoIntake=false,videoReview=false,videoUpload=false,videoPublication=false,videoReceive=false,videoCleanup=false){
+  if(videoCleanup&&!videoReceive)throw Error('video cleanup requires routine mode');
+  if(videoReceive&&!videoUpload)throw Error('delegated receive requires upload mode');
+  if(videoPublication&&!videoUpload)throw Error('video publication requires explicit upload mode');
+  if(videoUpload&&!videoReview)throw Error('video upload requires explicit review mode');
+  if(videoReview&&(!videoIntake||!ownerReview||mode!=='multimedia'))throw Error('video review requires explicit multimedia intake and owner review');
+  if(videoIntake&&!videoStatus)throw Error('video intake requires video status');
+  if(videoStatus&&!videoReferenceProbe)throw Error('video status requires video reference mode');
+  if(videoReferenceProbe&&mode!=='multimedia')throw Error('video reference probe requires multimedia');
   if(fileProbe&&(mode!=='status'||ownerReview))throw Error('file probe requires status-only mode');
   const integratedMedia=mode==='multimedia';
   const publishing=mode==='publication'||integratedMedia;
@@ -133,7 +148,7 @@ export async function startPublicConnection(dir:string,caPath:string,port=18081,
     });
   });
   const policy=new McpResourcePolicy({resource,issuer},{introspect,
-    resolveBinding:async(i,s)=>i===issuer&&s===cfg.subject?{actorId:cfg.actorId,workspaceId:cfg.workspaceId,enabled:true}:null,connectionOnly,draftOnly:!publishing,fileProbe,byteProbe:fileProbe,mediaOnly,retainedMediaCompatibility:compatibility,linkedInDraftOnly:mode==='drafts',linkedInPublication:publishing,integratedMedia});
+    resolveBinding:async(i,s)=>i===issuer&&s===cfg.subject?{actorId:cfg.actorId,workspaceId:cfg.workspaceId,enabled:true}:null,connectionOnly,draftOnly:!publishing,fileProbe,byteProbe:fileProbe,mediaOnly,retainedMediaCompatibility:compatibility,linkedInDraftOnly:mode==='drafts',linkedInPublication:publishing,integratedMedia,videoReferenceProbe,videoStatus,videoIntake,videoReview,videoUpload,videoPublication,videoReceive,videoCleanup});
   const forbidden=new Proxy({} as PublicationService,{get(){throw Error('publication service inaccessible');}});
   // Status and draft modes never load provider credentials.
   const draftConfig=!connectionOnly?await readDraftConnectionConfig(dir):undefined;
@@ -180,7 +195,10 @@ export async function startPublicConnection(dir:string,caPath:string,port=18081,
   const mediaRuntime=mediaOnly?await createGatewayMediaRuntime(dir,retrieveChatGPTImage):undefined;
   let imageDb:Awaited<ReturnType<typeof connectUnifiedImageMongo>>|undefined;
   let imageModule:Awaited<ReturnType<typeof createUnifiedImageComposition>>|undefined;
-  const closeModule=async()=>{try{await imageModule?.close();}finally{await imageDb?.close();}};
+  let videoDb:Awaited<ReturnType<typeof connectUnifiedVideoMongo>>|undefined;
+  let videoModule:ReturnType<typeof createInstalledOwnerVideoReviewComposition>|undefined;
+  let receive:ReturnType<typeof createInstalledVideoReceiveService>|undefined;
+  const closeModule=async()=>{try{try{await videoModule?.close();}finally{await videoDb?.close();}}finally{try{await imageModule?.close();}finally{await imageDb?.close();}}};
   let inner:Awaited<ReturnType<typeof startOAuthHttpLab>>;
   try{
     if(integratedMedia){
@@ -191,7 +209,22 @@ export async function startPublicConnection(dir:string,caPath:string,port=18081,
         reviewSessions:scopedOwnerSession(ownerSessions,'image-review'),
         executionSessions:scopedOwnerSession(ownerSessions,'image-execution'),sharedOwnerSession:true,metadataUrl:policy.metadataUrl});
     }
-    inner=await startOAuthHttpLab(forbidden,policy,{connectionOnly,draftOnly:!publishing,fileProbe,byteProbe,linkedInDrafts,linkedInExecution:execution,mediaIngestion:mediaRuntime,integratedMedia:imageModule});
+    if(videoReview){
+      if(!ownerSessions)throw Error('shared owner session required');
+      const config=await readVideoReviewConfig(join(homedir(),'.smm-video-review'));
+      videoDb=await connectUnifiedVideoMongo(config.database);
+      const readGate=async()=>{
+        const raw=await privateJson(join(dir,'video-publication.json')) as Record<string,unknown>;
+        if(!raw||Object.keys(raw).length!==3||raw.mode!=='video-publication'||typeof raw.epoch!=='string'||!/^[a-f0-9]{64}$/.test(raw.epoch)||
+          typeof raw.createdAfter!=='number'||!Number.isSafeInteger(raw.createdAfter)||raw.createdAfter<1||raw.createdAfter>Date.now())throw Error('video publication disabled');
+        return Object.freeze({epoch:raw.epoch,createdAfter:raw.createdAfter});
+      };
+      const gate=videoPublication?await readGate():undefined;
+      const publicationGate=gate?async()=>{const current=await readGate();if(JSON.stringify(current)!==JSON.stringify(gate))throw Error('video publication gate changed');return current;}:undefined;
+      receive=videoReceive?createInstalledVideoReceiveService(dir,scopedOwnerSession(ownerSessions,'video-receive')):undefined;
+      videoModule=createInstalledOwnerVideoReviewComposition({...videoDb,sessions:ownerSessions,resolveAccount,uploadEnabled:videoUpload,publicationGate,receive,cleanupRoot:videoCleanup?dir:undefined});
+    }
+    inner=await startOAuthHttpLab(forbidden,policy,{connectionOnly,draftOnly:!publishing,fileProbe,byteProbe,linkedInDrafts,linkedInExecution:execution,mediaIngestion:mediaRuntime,integratedMedia:imageModule,videoReferenceProbe,videoStatus:videoStatus?requestInstalledVideoStatusCandidate:undefined,videoIntake:receive?.receive??(videoIntake?createVideoIntakeExecutorCandidate(dir):undefined),videoReceive:receive,videoCleanup:videoModule?.cleanupTools,videoDraft:videoModule?.createDraft,videoUpload:videoModule?.uploadTools,videoPublication:videoModule?.publicationTools});
   }catch(e){try{await closeModule();}finally{try{await mediaRuntime?.close();}finally{try{await reviewDb?.close();}finally{await db?.close();}}}throw e;}
   let active=0;
   const server=createServer({requestTimeout:10000,maxHeaderSize:16384},(req,res)=>{
@@ -201,6 +234,9 @@ export async function startPublicConnection(dir:string,caPath:string,port=18081,
       if(req.socket.remoteAddress!=='127.0.0.1'||req.headers.host!==publicHost){reply(res,403,'forbidden');return;}
       if(web&&isOwnerRoute(req.method??'',req.url??'')){await dispatchOwner(req,res,web);return;}
       if(imageModule&&selectUnifiedImageRoute(req.method??'',req.url??'')==='owner'){await dispatchOwner(req,res,{handle:imageModule.ownerWeb});return;}
+      if(videoModule&&isOwnerVideoRoute(req.method??'',req.url??'')){
+        await dispatchOwnerVideoCandidate(req,res,videoModule);return;
+      }
       const route=selectRoute(req.method??'',req.url??'',callback,mode,fileProbe,compatibility);
       if(!route){
         // Fixed diagnostic label only; never log URL, state, callback or token.
@@ -247,12 +283,20 @@ export async function startPublicConnection(dir:string,caPath:string,port=18081,
   return {port:addr.port,close:async()=>{const closing=new Promise<void>((ok,fail)=>server.close(e=>e?fail(e):ok()));server.closeAllConnections();const stopping=mediaRuntime?.close();try{await closing;}finally{try{await inner.close();}finally{try{await closeModule();}finally{try{await stopping;}finally{try{await reviewDb?.close();}finally{await db?.close();}}}}}}};
 }
 async function main(){
-  if(process.getuid?.()===0||!(process.argv.length===4||(process.argv.length===5&&['--drafts','--owner-review','--publication','--multimedia','--file-probe','--media-ingestion'].includes(process.argv[4]))))throw Error('run as unprivileged operator with private directory and CA');
-  const integrated=process.argv[4]==='--multimedia';
+  if(process.getuid?.()===0||!(process.argv.length===4||(process.argv.length===5&&['--drafts','--owner-review','--publication','--multimedia','--multimedia-video-reference','--multimedia-video-status','--multimedia-video-intake','--multimedia-video-review','--multimedia-video-upload','--multimedia-video-publication','--multimedia-video-routine','--multimedia-video-routine-publication','--multimedia-video-routine-cleanup','--multimedia-video-complete','--file-probe','--media-ingestion'].includes(process.argv[4]))))throw Error('run as unprivileged operator with private directory and CA');
+  const videoCleanup=['--multimedia-video-routine-cleanup','--multimedia-video-complete'].includes(process.argv[4]);
+  const videoReceive=['--multimedia-video-routine','--multimedia-video-routine-publication'].includes(process.argv[4])||videoCleanup;
+  const videoPublication=['--multimedia-video-publication','--multimedia-video-routine-publication','--multimedia-video-complete'].includes(process.argv[4]);
+  const videoUpload=process.argv[4]==='--multimedia-video-upload'||videoPublication||videoReceive;
+  const videoReview=process.argv[4]==='--multimedia-video-review'||videoUpload;
+  const videoIntake=process.argv[4]==='--multimedia-video-intake'||videoReview;
+  const videoStatus=process.argv[4]==='--multimedia-video-status'||videoIntake;
+  const videoReferenceProbe=process.argv[4]==='--multimedia-video-reference'||videoStatus;
+  const integrated=process.argv[4]==='--multimedia'||videoReferenceProbe;
   const publishing=process.argv[4]==='--publication'||integrated;
   const ownerReview=process.argv[4]==='--owner-review'||publishing;
   const mode=integrated?'multimedia':publishing?'publication':process.argv[4]==='--media-ingestion'?'media':process.argv[4]==='--drafts'||ownerReview?'drafts':'status';
-  const app=await startPublicConnection(process.argv[2],process.argv[3],18081,mode,ownerReview,process.argv[4]==='--file-probe');
+  const app=await startPublicConnection(process.argv[2],process.argv[3],18081,mode,ownerReview,process.argv[4]==='--file-probe',videoReferenceProbe,videoStatus,videoIntake,videoReview,videoUpload,videoPublication,videoReceive,videoCleanup);
   console.log('PUBLIC_CONNECTION_LOOPBACK_READY: 127.0.0.1:'+app.port+'; mode='+mode+'; file probe='+(process.argv[4]==='--file-probe')+'; owner review='+ownerReview+'; publication '+(publishing?'enabled':'disabled'));
   let closing=false;const stop=()=>{if(closing)return;closing=true;void app.close().catch(()=>{process.exitCode=1;});};
   process.on('SIGTERM',stop);process.on('SIGINT',stop);

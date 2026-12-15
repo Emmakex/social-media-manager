@@ -2,6 +2,7 @@
 // Offline review for reusing the accepted ISSUED-04 asset. No transport,
 // publication authorization or fabricated upload binding for a new plan.
 import { createHash } from 'node:crypto';
+import { encodeLinkedInCommentary } from './linkedin-little-text.ts';
 import { inspectVerifiedIssuedReadiness } from './linkedin-image-readiness.ts';
 import { ASSET_PILOT_FIXTURE_SHA256 } from './linkedin-image-asset-pilot.ts';
 import { classifyRestImageAvailability,REST_IMAGE_POST_URL,REST_IMAGE_CONTRACT_VERSION } from './linkedin-rest-image-contract.ts';
@@ -55,7 +56,7 @@ export function prepareIssuedImagePostPayload(input:{review:ReviewBinding;approv
   if(!o||!validTime(o.observedAt)||o.observedAt<e.historicalAvailableAt||o.observedAt>now||now-o.observedAt>30000||
     classifyRestImageAvailability({image:e.image,owner:author,status:o.status,redirected:o.redirected,body:o.body})!=='available')
     throw Error('fresh availability required');
-  const payload={author,commentary:issuedImagePostDraft.commentary,visibility:issuedImagePostDraft.visibility,
+  const payload={author,commentary:encodeLinkedInCommentary(issuedImagePostDraft.commentary),visibility:issuedImagePostDraft.visibility,
     distribution:{feedDistribution:'MAIN_FEED',targetEntities:[],thirdPartyDistributionChannels:[]},
     content:{media:{id:e.image,altText:issuedImagePostDraft.altText}},lifecycleState:'PUBLISHED',isReshareDisabledByAuthor:false};
   return Object.freeze({url:REST_IMAGE_POST_URL,method:'POST' as const,headers:Object.freeze({'content-type':'application/json','linkedin-version':REST_IMAGE_CONTRACT_VERSION,'x-restli-protocol-version':'2.0.0'}),

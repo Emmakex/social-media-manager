@@ -2,6 +2,7 @@
 // Pure offline contract candidate for versioned Images + Posts API.
 // No fetch, credentials, execution permit, provider registration or runtime wiring.
 import { createHash } from 'node:crypto';
+import { encodeLinkedInCommentary } from './linkedin-little-text.ts';
 import { assertApprovedImagePlan,type ImagePlan } from '../core/linkedin-image-plan.ts';
 
 export const REST_IMAGE_CONTRACT_VERSION='202610';
@@ -197,7 +198,7 @@ export function prepareRestImagePostCandidate(input:{
     r.observedAt>now||now-r.observedAt>30000||
     classifyRestImageAvailability({image,owner:author,status:r.status,redirected:r.redirected,body:r.body})!=='available')
     throw Error('image availability not established');
-  const payload={author,commentary:p.text,visibility:'PUBLIC',
+  const payload={author,commentary:encodeLinkedInCommentary(p.text),visibility:'PUBLIC',
     distribution:{feedDistribution:'MAIN_FEED',targetEntities:[],thirdPartyDistributionChannels:[]},
     content:{media:{id:image,altText:p.image.altText}},
     lifecycleState:'PUBLISHED',isReshareDisabledByAuthor:false};

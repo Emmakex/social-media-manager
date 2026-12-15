@@ -1,0 +1,45 @@
+# Read-only video preview. No credential directory, provider or decoder access.
+[Unit]
+Description=Private SMM video preview instance
+CollectMode=inactive-or-failed
+RequiresMountsFor=/var/lib/smm-video-broker/input
+ConditionPathIsMountPoint=/var/lib/smm-video-broker/input
+
+[Service]
+Type=exec
+User=smm-video-broker
+Group=smm-video-broker
+WorkingDirectory=/opt/smm-video-preview
+# Bounded local lock wait: the periodic decoder check must not abort a reader.
+ExecStart=/usr/bin/flock -w 3 -E 75 /var/lib/smm-video-capacity/locks/broker.lock /usr/bin/node --experimental-strip-types /opt/smm-video-preview/src/runtime/video-preview-service.ts
+StandardInput=socket
+StandardOutput=socket
+StandardError=journal
+NoNewPrivileges=yes
+CapabilityBoundingSet=
+AmbientCapabilities=
+PrivateNetwork=yes
+RestrictAddressFamilies=AF_UNIX
+PrivateDevices=yes
+PrivateTmp=yes
+ProtectSystem=strict
+ProtectHome=yes
+ReadOnlyPaths=/var/lib/smm-video-broker /var/lib/smm-video-broker/input /var/lib/smm-video-capacity
+InaccessiblePaths=-/etc/smm-video-intake
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectControlGroups=yes
+RestrictSUIDSGID=yes
+RestrictNamespaces=yes
+LockPersonality=yes
+SystemCallArchitectures=native
+MemoryMax=128M
+MemorySwapMax=0
+TasksMax=24
+CPUQuota=100%
+RuntimeMaxSec=16s
+TimeoutStopSec=3s
+KillMode=control-group
+Restart=no
+UMask=0077
+Environment=LANG=C LC_ALL=C

@@ -1,0 +1,50 @@
+# Staged only. Explicit root operator installation and enablement required.
+[Unit]
+Description=Validate one durably admitted SMM video
+Requires=smm-video-decoder.socket
+After=smm-video-decoder.socket
+RequiresMountsFor=/var/lib/smm-video-broker/input
+ConditionPathIsMountPoint=/var/lib/smm-video-broker/input
+# Independent root-owned flag; never created by MCP.
+ConditionPathExists=/etc/smm-video-intake/auto-dispatch.enabled
+
+[Service]
+Type=oneshot
+User=smm-video-broker
+Group=smm-video-broker
+WorkingDirectory=/opt/smm-video-auto-dispatch
+ExecStart=/usr/bin/flock -n -E 75 /var/lib/smm-video-capacity/locks/broker.lock /usr/bin/node --experimental-strip-types /opt/smm-video-auto-dispatch/src/runtime/video-auto-dispatch-cli.ts
+# A busy broker is a no-op, not an attempt or decoder retry.
+SuccessExitStatus=75
+StandardInput=null
+StandardOutput=journal
+StandardError=journal
+NoNewPrivileges=yes
+CapabilityBoundingSet=
+AmbientCapabilities=
+PrivateNetwork=yes
+RestrictAddressFamilies=AF_UNIX
+PrivateDevices=yes
+PrivateTmp=yes
+ProtectSystem=strict
+ProtectHome=yes
+ReadWritePaths=/var/lib/smm-video-broker /var/lib/smm-video-broker/input /var/lib/smm-video-capacity/locks/broker.lock
+ReadOnlyPaths=/etc/smm-video-intake /var/lib/smm-video-capacity
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectControlGroups=yes
+RestrictSUIDSGID=yes
+RestrictNamespaces=yes
+LockPersonality=yes
+SystemCallArchitectures=native
+MemoryMax=128M
+MemorySwapMax=0
+TasksMax=24
+CPUQuota=100%
+LimitCORE=0
+TimeoutStartSec=340s
+TimeoutStopSec=5s
+KillMode=control-group
+Restart=no
+UMask=0077
+Environment=LANG=C LC_ALL=C

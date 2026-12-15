@@ -1,0 +1,12 @@
+# Explicit root activation only; no automatic recovery or deletion.
+[Unit]
+Description=Check for an admitted SMM video awaiting validation
+
+[Timer]
+OnActiveSec=5s
+OnUnitInactiveSec=5s
+AccuracySec=1s
+Unit=smm-video-auto-dispatch.service
+
+[Install]
+WantedBy=timers.target

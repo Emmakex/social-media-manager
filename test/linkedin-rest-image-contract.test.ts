@@ -16,7 +16,7 @@ const accountId='linkedin-personal:'+createHash('sha256').update(JSON.stringify(
 const bytes=Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAIAAACQd1PeAAAADElEQVR4nGPQLIwEAAG6APQlexPzAAAAAElFTkSuQmCC','base64');
 const plan=parseImagePlan({schema:'linkedin-single-image-v1',workspaceId:'smm-owner-workspace',
   draftId:'12345678-1234-4234-8234-123456789abc',planId:'22345678-1234-4234-8234-123456789abc',
-  accountId,revision:1,text:'Texto exacto: análisis <imagen> & prueba 📷',visibility:'PUBLIC',expiresAt:now+120000,
+  accountId,revision:1,text:'Escenora | Texto exacto: análisis <imagen> & prueba 📷\n\n#Escenora #ProducciónAudiovisual',visibility:'PUBLIC',expiresAt:now+120000,
   image:{assetId:'32345678-1234-4234-8234-123456789abc',sha256:createHash('sha256').update(bytes).digest('hex'),
     byteLength:bytes.length,mime:'image/png',width:1,height:1,altText:'Descripción alternativa exacta'}});
 const image='urn:li:image:CI_IMAGE_1';
@@ -72,7 +72,7 @@ test('readiness requires exact image, owner, HTTP success and explicit available
 test('post contract preserves commentary and ALT and refuses absent, stale or mismatched readiness',()=>{
   const r=prepareRestImagePostCandidate(post(),now);
   assert.equal(r.url,'https://api.linkedin.com/rest/posts');
-  assert.deepEqual(JSON.parse(r.body),{author:owner,commentary:plan.text,visibility:'PUBLIC',
+  assert.deepEqual(JSON.parse(r.body),{author:owner,commentary:'Escenora \\| Texto exacto: análisis \\<imagen\\> & prueba 📷\n\n#Escenora #ProducciónAudiovisual',visibility:'PUBLIC',
     distribution:{feedDistribution:'MAIN_FEED',targetEntities:[],thirdPartyDistributionChannels:[]},
     content:{media:{id:image,altText:plan.image.altText}},lifecycleState:'PUBLISHED',isReshareDisabledByAuthor:false});
   assert.equal(r.publicationEnabled,false);assert.equal(Object.hasOwn(r.headers,'authorization'),false);

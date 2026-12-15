@@ -77,7 +77,7 @@ export class OwnerSessions{
  * A new preview invalidates the previous challenge across every action.
  */
 export type OwnerSessionPort=Pick<OwnerSessions,'login'|'authenticated'|'issue'|'consume'|'logout'>;
-export function scopedOwnerSession(session:OwnerSessions,purpose:'text-approval'|'image-review'|'image-execution'):OwnerSessionPort{
+export function scopedOwnerSession(session:OwnerSessions,purpose:'text-approval'|'image-review'|'image-execution'|'video-review'|'video-upload'|'video-publication'|'video-receive'|'video-cleanup'):OwnerSessionPort{
   const bind=(hash:string)=>digest(JSON.stringify(['smm-owner-action-v1',purpose,hash]));
   return Object.freeze({
     login:(password:string)=>session.login(password),
