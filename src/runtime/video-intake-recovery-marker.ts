@@ -32,11 +32,12 @@ export async function beginVideoIntakeRecoveryCandidate(root:string){
   let finished=false;
   // Trusted caller has verified durable queued receipt and is still holding
   // the writer lock. No generic finally cleanup; any uncertainty retains it.
-  return Object.freeze({async finishAfterQueued(){
+  async function finish(){
     if(finished)deny();finished=true;
     const s=await lstat(path,{bigint:true});
     if(s.dev!==initial.dev||s.ino!==initial.ino||s.uid!==initial.uid||s.mode!==initial.mode||
        s.nlink!==1n||s.size!==0n||s.ctimeNs!==initial.ctimeNs)deny();
     await unlink(path);await syncRoot(root);
-  }});
+  }
+  return Object.freeze({finishAfterQueued:finish,finishAfterRelease:finish});
 }

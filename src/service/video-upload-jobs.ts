@@ -10,7 +10,7 @@ type Access=Readonly<{context:Context;scopes:readonly string[]}>;
 type Authorize=()=>Promise<Access>;
 function deny():never{throw Error('video upload job unavailable; do not retry an uncertain start');}
 export function createVideoUploadJobs(d:Readonly<{store:VideoUploadGrantStore;execute:ReturnType<typeof createApprovedVideoUploadExecutor>;
-  resolveIdentity:()=>Promise<{accountId:string;owner:string}>;now?:()=>number}>){
+  resolveIdentity:()=>Promise<{accountId:string;owner:string}>;now?:()=>number;operationGate?:import('./video-operation-gate.ts').VideoOperationGate}>){
   const now=d.now??Date.now;
   const shutdown=new AbortController();
   let active:string|undefined,task:Promise<void>|undefined;
@@ -21,6 +21,7 @@ export function createVideoUploadJobs(d:Readonly<{store:VideoUploadGrantStore;ex
   return Object.freeze({
     async start(id:string,hash:string,authorize:Authorize,request:AbortSignal){
       if(active||shutdown.signal.aborted||request.aborted)deny();
+      const release=d.operationGate?.acquire();
       active=id;
       try{
         const check=async()=>{if(shutdown.signal.aborted)deny();const a=await authorize();requireApply(a);return a;};
@@ -39,10 +40,10 @@ export function createVideoUploadJobs(d:Readonly<{store:VideoUploadGrantStore;ex
           try{const r=await d.execute(id,hash,check,signal);if(r.state==='available'||r.state==='processing')state=r.state;}
           catch{/* durable provider attempt journal retains details; no retry */}
           try{await d.store.finish(p,hash,state);}catch{/* missing outcome is unknown */}
-          finally{active=undefined;}
+          finally{active=undefined;release?.();}
         })();
         return Object.freeze({planId:id,state:'started' as const,publicationEnabled:false as const,retryAllowed:false as const});
-      }catch{active=undefined;deny();}
+      }catch{active=undefined;release?.();deny();}
     },
     async status(id:string,authorize:Authorize){
       const a=await authorize();

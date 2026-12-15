@@ -97,3 +97,20 @@ export async function openSignedVideoReceiveAuthorityCandidate(raw:unknown,read:
     await check();return approved;
   }});
 }
+
+// Separate root pin and separate private key: receive authority cannot delete.
+export async function readInstalledVideoCleanupTrustCandidate(){
+  const f=await fixedFile('/etc/smm-video-intake','delegated-cleanup.json',0,0o755,0o444,4096);
+  const text=new TextDecoder('utf-8',{fatal:true}).decode(f.bytes),raw=JSON.parse(text);
+  if(text!==JSON.stringify(raw)+'\n'||raw?.mode!=='discard-validated-only')deny();
+  const t=parseVideoReceiveTrust({...raw,mode:'delegated-receive-only'});
+  return {trust:Object.freeze({...t,mode:'discard-validated-only' as const}),fingerprint:f.fingerprint};
+}
+export async function readInstalledVideoCleanupSigningKeyCandidate(root:string){
+  const uid=process.getuid?.();if(!uid||uid===65534)deny();
+  const f=await fixedFile(root,'video-cleanup-key.der',uid,0o700,0o600,128);
+  try{
+    const k=createPrivateKey({key:f.bytes,type:'pkcs8',format:'der'});
+    if(k.asymmetricKeyType!=='ed25519')deny();return k;
+  }finally{f.bytes.fill(0);}
+}

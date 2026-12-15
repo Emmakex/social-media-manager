@@ -36,6 +36,7 @@ type Dependencies = {
   videoUpload?:boolean;
   videoPublication?:boolean;
   videoReceive?:boolean;
+  videoCleanup?:boolean;
 };
 type Failure = {ok:false;status:401|403;challenge:string};
 type Success = {ok:true;context:Context;scopes:readonly string[];compatibilityOnly?:true};
@@ -56,6 +57,7 @@ export class McpResourcePolicy {
     const u=httpsUrl(cfg.resource);
     httpsUrl(cfg.issuer);
     if(u.pathname!=='/mcp')throw Error('expected /mcp resource');
+    if(deps.videoCleanup===true&&!deps.videoReceive)throw Error('video cleanup requires routine mode');
     if(deps.videoReceive===true&&!deps.videoUpload)throw Error('delegated video receive requires upload mode');
     if(deps.videoPublication===true&&!deps.videoUpload)throw Error('video publication requires upload mode');
     if(deps.videoUpload===true&&!deps.videoReview)throw Error('video upload requires video review mode');
@@ -74,6 +76,7 @@ export class McpResourcePolicy {
     this.#deps=deps;
     this.#metadataUrl=u.origin+'/.well-known/oauth-protected-resource/mcp';
   }
+  get videoCleanup(){return this.#deps.videoCleanup===true;}
   get videoReceive(){return this.#deps.videoReceive===true;}
   get videoPublication(){return this.#deps.videoPublication===true;}
   get videoUpload(){return this.#deps.videoUpload===true;}
@@ -107,15 +110,16 @@ export class McpResourcePolicy {
     const videoIntakeTool=this.videoIntake&&(tool==='social_ingest_video'||(this.videoReceive&&(tool==='social_prepare_video_receive'||tool==='social_prepare_video_receive_attachment')));
     const videoDraftTool=this.videoReview&&tool==='social_create_video_draft';
     const postScope=this.videoPublication?(tool==='social_apply_video_publish'?'social:apply':tool==='social_get_video_publication_receipt'?'social:read':undefined):undefined;
+    const cleanupScope=this.videoCleanup?(tool==='social_prepare_video_cleanup'?'social:read':tool==='social_apply_video_cleanup'?'social:apply':undefined):undefined;
     const uploadScope=this.videoUpload?(tool==='social_prepare_video_upload'?'social:draft':tool==='social_start_video_upload'?'social:apply':tool==='social_get_video_upload_status'?'social:read':undefined):undefined;
     const imageTool=this.integratedMedia&&tool!==undefined&&Object.hasOwn(multimediaToolScopes,tool);
-    if(this.linkedInPublication&&!imageTool&&!videoProbeTool&&!videoIntakeTool&&!videoDraftTool&&!uploadScope&&!postScope&&tool!==undefined&&!['social_create_draft','social_preview_post','social_apply_publish','social_get_receipt'].includes(tool)&&!(this.#deps.retainedMediaCompatibility&&tool==='social_get_status'))return this.#deny(403);
+    if(this.linkedInPublication&&!imageTool&&!videoProbeTool&&!videoIntakeTool&&!videoDraftTool&&!uploadScope&&!postScope&&!cleanupScope&&tool!==undefined&&!['social_create_draft','social_preview_post','social_apply_publish','social_get_receipt'].includes(tool)&&!(this.#deps.retainedMediaCompatibility&&tool==='social_get_status'))return this.#deny(403);
     if(tool==='social_apply_publish'&&this.#deps.draftOnly)return this.#deny(403);
     if(this.#deps.connectionOnly){
       if(this.mediaOnly){if(!allowedMediaTool(tool))return this.#deny(403);}
       else if(tool!==undefined&&tool!=='social_get_status'&&!(this.fileProbe&&tool==='social_check_image_reference')&&!(this.byteProbe&&tool==='social_check_image_bytes'))return this.#deny(403);
-    }else if(!imageTool&&!videoProbeTool&&!videoIntakeTool&&!videoDraftTool&&!uploadScope&&!postScope&&tool!==undefined&&!Object.hasOwn(toolScopes,tool)&&!(this.#deps.retainedMediaCompatibility&&tool==='social_get_status'))return this.#deny(403);
-    const required:Scope|undefined=postScope??uploadScope??(videoDraftTool?'social:draft':videoIntakeTool?MEDIA_SCOPE:videoProbeTool?'social:read':imageTool?multimediaToolScopes[tool as keyof typeof multimediaToolScopes]:this.mediaOnly&&tool===MEDIA_TOOL?MEDIA_SCOPE:this.#deps.connectionOnly?'social:read':tool===undefined?undefined:toolScopes[tool as keyof typeof toolScopes]);
+    }else if(!imageTool&&!videoProbeTool&&!videoIntakeTool&&!videoDraftTool&&!uploadScope&&!postScope&&!cleanupScope&&tool!==undefined&&!Object.hasOwn(toolScopes,tool)&&!(this.#deps.retainedMediaCompatibility&&tool==='social_get_status'))return this.#deny(403);
+    const required:Scope|undefined=cleanupScope??postScope??uploadScope??(videoDraftTool?'social:draft':videoIntakeTool?MEDIA_SCOPE:videoProbeTool?'social:read':imageTool?multimediaToolScopes[tool as keyof typeof multimediaToolScopes]:this.mediaOnly&&tool===MEDIA_TOOL?MEDIA_SCOPE:this.#deps.connectionOnly?'social:read':tool===undefined?undefined:toolScopes[tool as keyof typeof toolScopes]);
     if(typeof header!=='string'||header.length>8192||!/^Bearer [A-Za-z0-9._~+\/-]+=*$/i.test(header))return this.#deny(401);
     let claims:unknown;
     try{claims=await this.#deps.introspect(header.slice(7));}catch{return this.#deny(401);}

@@ -15,7 +15,7 @@ export type VideoPublicationGate=Readonly<{epoch:string;createdAfter:number}>;
 type Deps=Readonly<{sessions:OwnerSessionPort;readPlan:(w:string,d:string,p:string)=>Promise<unknown>;resolveIdentity:()=>Promise<Identity>;
   readUploadedReceipt:(owner:string,d:Descriptor)=>Promise<Receipt>;store:VideoPostStore;gate:()=>Promise<VideoPublicationGate>;
   verifyAvailable:(i:Identity,r:Receipt,s:AbortSignal)=>Promise<void>;
-  send:(i:Identity,r:Receipt,text:string,title:string,s:AbortSignal)=>Promise<PostOutcome>;now?:()=>number}>;
+  send:(i:Identity,r:Receipt,text:string,title:string,s:AbortSignal)=>Promise<PostOutcome>;now?:()=>number;operationGate?:import('./video-operation-gate.ts').VideoOperationGate}>;
 function deny():never{throw Error('video publication denied or uncertain; inspect receipt before continuing');}
 export function createVideoPublication(d:Deps){
   const now=d.now??Date.now;let busy=false;
@@ -55,7 +55,7 @@ export function createVideoPublication(d:Deps){
       return {draftId,planId,hash,state:'publication-approved' as const};
     },
     async apply(draftId:string,planId:string,hash:string,a:()=>Promise<Access>,outer:AbortSignal){
-      if(busy||outer.aborted)deny();busy=true;
+      if(busy||outer.aborted)deny();const release=d.operationGate?.acquire();busy=true;
       try{
         await authorize(a,true);
         const approved=await d.store.readGrant(planId),s=await snapshot(draftId,planId);
@@ -76,7 +76,7 @@ export function createVideoPublication(d:Deps){
           await attempt.finish(v);
           return Object.freeze({...v,retryAllowed:false as const,publicationVerified:false as const});
         }finally{await attempt.close();}
-      }catch{deny();}finally{busy=false;}
+      }catch{deny();}finally{busy=false;release?.();}
     },
     async status(planId:string,a:()=>Promise<Access>){
       await authorize(a,false);const g=await d.store.readGrant(planId),i=await d.resolveIdentity();
