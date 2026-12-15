@@ -21,7 +21,7 @@ export function createVideoPublication(d:Deps){
   const now=d.now??Date.now;let busy=false;
   const owner=(c:Context,channel:Context['channel'])=>{if(c.actorId!==actor||c.workspaceId!==workspace||c.channel!==channel)deny();};
   const browser=(c:Context,t:string)=>{owner(c,'owner-ui');if(!d.sessions.authenticated(t))deny();};
-  const authorize=async(a:()=>Promise<Access>,apply:boolean)=>{const v=await a();owner(v.context,'mcp');if(!v.scopes.includes('social:read')||(apply&&!v.scopes.includes('social:apply')))deny();};
+  const authorize=async(a:()=>Promise<Access>,apply:boolean)=>{const v=await a();owner(v.context,'mcp');if(!v.scopes.includes('social:read')||(apply&&!v.scopes.includes('social:apply')))deny();return v;};
   async function snapshot(draftId:string,planId:string){
     const gate=await d.gate(),p=parseVideoPlan(await d.readPlan(workspace,draftId,planId));
     if(p.draftId!==draftId||p.planId!==planId||p.expiresAt<=now())deny();
@@ -33,7 +33,7 @@ export function createVideoPublication(d:Deps){
     return {p,i,r,hash,gate};
   }
   function grant(s:Awaited<ReturnType<typeof snapshot>>,approvedAt:number):PostGrant{
-    if(approvedAt<s.gate.createdAfter||approvedAt>=s.p.expiresAt)deny();
+    if(approvedAt<s.gate.createdAfter||approvedAt>=s.p.expiresAt||approvedAt>now())deny();
     return {schema:'video-post-grant-v1',draftId:s.p.draftId,planId:s.p.planId,accountId:s.i.accountId,owner:s.i.owner,sha256:s.p.video.sha256,
       hash:s.hash,epoch:s.gate.epoch,approvedAt,expiresAt:s.p.expiresAt};
   }
@@ -79,10 +79,34 @@ export function createVideoPublication(d:Deps){
       }catch{deny();}finally{busy=false;release?.();}
     },
     async status(planId:string,a:()=>Promise<Access>){
-      await authorize(a,false);const g=await d.store.readGrant(planId),i=await d.resolveIdentity();
+      const access=await authorize(a,false),g=await d.store.readGrant(planId),i=await d.resolveIdentity();
       if(g.accountId!==i.accountId||g.owner!==i.owner)deny();
-      const v=await d.store.status(g);await authorize(a,false);
-      return Object.freeze({planId,...v,retryAllowed:false as const,publicationVerified:false as const});
+      let v=await d.store.status(g);
+      let approval:Readonly<{draftId:string;planId:string;hash:string;expiresAt:number}>|undefined;
+      // A receipt is readable with read scope even after expiry. Only the
+      // owner with apply scope may recover a CURRENT, unconsumed grant hash.
+      // No provider availability probe, claim, grant creation or post here.
+      if(v.state==='not-started'&&access.scopes.includes('social:apply')&&!busy&&g.expiresAt>now()){
+        try{
+          const s=await snapshot(g.draftId,planId);
+          if(JSON.stringify(g)!==JSON.stringify(grant(s,g.approvedAt)))deny();
+          await d.store.unused(g);
+          const fresh=await d.store.readGrant(planId);
+          if(JSON.stringify(fresh)!==JSON.stringify(g))deny();
+          approval=Object.freeze({draftId:g.draftId,planId,hash:g.hash,expiresAt:g.expiresAt});
+        }catch{/* stale, revoked, changed or uncertain approval: disclose no hash */}
+      }
+      const freshAccess=await authorize(a,false),current=await d.resolveIdentity();
+      if(current.accountId!==g.accountId||current.owner!==g.owner)deny();
+      v=await d.store.status(g);
+      if(approval){
+        try{
+          const gate=await d.gate();
+          if(gate.epoch!==g.epoch||g.approvedAt<gate.createdAfter||g.approvedAt>now())approval=undefined;
+        }catch{approval=undefined;}
+      }
+      if(v.state!=='not-started'||busy||!freshAccess.scopes.includes('social:apply')||g.expiresAt<=now())approval=undefined;
+      return Object.freeze({planId,...v,...(approval?{approval}:{}),retryAllowed:false as const,publicationVerified:false as const});
     }
   });
 }
