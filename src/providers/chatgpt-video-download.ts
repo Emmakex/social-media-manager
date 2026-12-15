@@ -177,3 +177,28 @@ export async function forwardInstalledDelegatedVideoCandidate(raw:string,host:st
         return sendInstalledDelegatedVideoIntakeCandidate(grant,body,s);
       },signal),outer);
 }
+
+export async function identifyVideoReplyCandidate(r:Reply,authorize:()=>Promise<void>,signal?:AbortSignal){
+  const length=r.headers['content-length'];
+  if(typeof length!=='string'||!/^[1-9]\d{0,8}$/.test(length))denied();
+  const byteLength=Number(length);
+  checkVideoForwardHeadersCandidate(r,{sha256:'0'.repeat(64),byteLength});
+  const check=async()=>{if(signal?.aborted)denied();await authorize();if(signal?.aborted)denied();};
+  await check();
+  const digest=createHash('sha256'),prefix=Buffer.alloc(12);let count=0;
+  for await(const chunk of r.body){
+    await check();
+    if(!(chunk instanceof Uint8Array)||chunk.byteLength>byteLength-count)denied();
+    if(count<12)Buffer.from(chunk.subarray(0,12-count)).copy(prefix,count);
+    digest.update(chunk);count+=chunk.byteLength;
+  }
+  await check();
+  if(count!==byteLength||!r.complete()||prefix.toString('ascii',4,8)!=='ftyp'||
+    prefix.readUInt32BE(0)<16||prefix.readUInt32BE(0)>byteLength)denied();
+  return Object.freeze({sha256:digest.digest('hex'),byteLength});
+}
+export async function identifyInstalledVideoCandidate(raw:string,host:string,authorize:()=>Promise<void>,outer:AbortSignal){
+  if(outer.aborted)denied();await authorize();
+  return withVideoResponseCandidate(raw,host,'video/mp4',(response,signal)=>
+    identifyVideoReplyCandidate({status:response.statusCode??0,headers:response.headers,body:response,complete:()=>response.complete},authorize,signal),outer);
+}

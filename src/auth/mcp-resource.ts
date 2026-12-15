@@ -104,7 +104,7 @@ export class McpResourcePolicy {
     // Initialization/discovery calls have no tool scope but still require a valid identity.
     if(this.linkedInDraftOnly&&tool!==undefined&&!['social_create_draft','social_preview_post'].includes(tool)&&!(this.#deps.retainedMediaCompatibility&&tool==='social_get_status'))return this.#deny(403);
     const videoProbeTool=(this.videoReferenceProbe&&tool==='social_check_video_reference')||(this.videoStatus&&tool==='social_get_video_status');
-    const videoIntakeTool=this.videoIntake&&(tool==='social_ingest_video'||(this.videoReceive&&tool==='social_prepare_video_receive'));
+    const videoIntakeTool=this.videoIntake&&(tool==='social_ingest_video'||(this.videoReceive&&(tool==='social_prepare_video_receive'||tool==='social_prepare_video_receive_attachment')));
     const videoDraftTool=this.videoReview&&tool==='social_create_video_draft';
     const postScope=this.videoPublication?(tool==='social_apply_video_publish'?'social:apply':tool==='social_get_video_publication_receipt'?'social:read':undefined):undefined;
     const uploadScope=this.videoUpload?(tool==='social_prepare_video_upload'?'social:draft':tool==='social_start_video_upload'?'social:apply':tool==='social_get_video_upload_status'?'social:read':undefined):undefined;

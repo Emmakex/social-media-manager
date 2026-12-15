@@ -9,16 +9,17 @@ import { signVideoReceiveGrantCandidate,openSignedVideoReceiveAuthorityCandidate
 type Access=Readonly<{context:Context;scopes:readonly string[]}>;
 type Descriptor=Readonly<{sha256:string;byteLength:number}>;
 type Trust=Readonly<{trust:VideoReceiveTrust;fingerprint:string}>;
-type Plan=Readonly<Descriptor & {planId:string;hash:string;expiresAt:number;host:string;epoch:string;policyEpoch:string;fingerprint:string}>;
+type Plan=Readonly<Descriptor & {planId:string;hash:string;expiresAt:number;host:string;epoch:string;policyEpoch:string;fingerprint:string;referenceHash:string|null}>;
 const uuid=/^[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/;
 function deny():never{throw Error('video receive authorization unavailable; check status before continuing');}
 export function createVideoReceiveService(d:Readonly<{sessions:OwnerSessionPort;readTrust:()=>Promise<Trust>;readKey:()=>Promise<KeyObject>;
   policy:()=>Promise<{host:string;epoch:string;ingestionEnabled:boolean}>;status:()=>Promise<{state:string}>;
+  identify?:(url:string,host:string,check:()=>Promise<void>,s:AbortSignal)=>Promise<Descriptor>;
   forward:(url:string,host:string,g:SignedVideoReceiveGrant,check:()=>Promise<void>,s:AbortSignal)=>Promise<unknown>;now?:()=>number}>){
   const now=d.now??Date.now;
   let plan:Plan|undefined,approved=false,busy=false,used=false;
   const auth=(c:Context,t:string)=>{if(c.actorId!=='smm-owner'||c.workspaceId!=='smm-owner-workspace'||c.channel!=='owner-ui'||!d.sessions.authenticated(t))deny();};
-  const view=(p:Plan)=>Object.freeze({planId:p.planId,hash:p.hash,sha256:p.sha256,byteLength:p.byteLength,expiresAt:p.expiresAt,publicationEnabled:false as const});
+  const view=(p:Plan)=>Object.freeze({planId:p.planId,hash:p.hash,sha256:p.sha256,byteLength:p.byteLength,expiresAt:p.expiresAt,identifiedFromAttachment:p.referenceHash!==null,publicationEnabled:false as const});
   const live=(id:string)=>{if(!plan||!uuid.test(id)||plan.planId!==id||now()>=plan.expiresAt||used)deny();return plan;};
   async function check(p:Plan){
     if(live(p.planId)!==p)deny();
@@ -26,26 +27,44 @@ export function createVideoReceiveService(d:Readonly<{sessions:OwnerSessionPort;
     if(t.fingerprint!==p.fingerprint||t.trust.epoch!==p.epoch||s.host!==p.host||s.epoch!==p.policyEpoch||!s.ingestionEnabled||live(p.planId)!==p)deny();
     return {t,s};
   }
-  return Object.freeze({
-    async prepare(v:Descriptor,a:()=>Promise<Access>,signal:AbortSignal){
-      if(busy||signal.aborted)deny();busy=true;
+  const referenceHash=(v:VideoIntakeReference)=>createHash('sha256').update(JSON.stringify(['video-reference-v1',v.file_id])).digest('hex');
+  async function prepareInternal(v:Descriptor|VideoIntakeReference,a:()=>Promise<Access>,outer:AbortSignal,fromAttachment:boolean){
+      if(busy||outer.aborted)deny();busy=true;
+      const signal=AbortSignal.any([outer,AbortSignal.timeout(110000)]);
       try{
         requireVideoIntakeOwner(await a());
         if(plan&&!used&&now()<plan.expiresAt)deny();
-        if(!/^[a-f0-9]{64}$/.test(v.sha256)||!Number.isSafeInteger(v.byteLength)||v.byteLength<16||v.byteLength>160*1024*1024)deny();
         if((await d.status()).state!=='idle')deny();
         const t=await d.readTrust(),s=await d.policy();if(!s.ingestionEnabled)deny();
+        let descriptor:Descriptor,refHash:string|null=null;
+        if(fromAttachment){
+          if(!d.identify||!('file_id' in v))deny();
+          validateVideoIntakeReference(v,s.host);refHash=referenceHash(v);
+          let last=-Infinity;
+          const check=async(force=false)=>{
+            if(signal.aborted)deny();
+            if(force||performance.now()-last>=1000){requireVideoIntakeOwner(await a());last=performance.now();}
+            const current=await d.readTrust(),policy=await d.policy();
+            if(JSON.stringify(current)!==JSON.stringify(t)||JSON.stringify(policy)!==JSON.stringify(s)||signal.aborted)deny();
+          };
+          await check(true);descriptor=await d.identify(v.download_url,s.host,()=>check(),signal);await check(true);
+          if((await d.status()).state!=='idle')deny();
+        }else{if(!('sha256' in v))deny();descriptor=v;}
+        if(!/^[a-f0-9]{64}$/.test(descriptor.sha256)||!Number.isSafeInteger(descriptor.byteLength)||descriptor.byteLength<16||descriptor.byteLength>160*1024*1024)deny();
         const key=await d.readKey(),created=now();
         // Confirm that the installed key matches the root pin without retaining
         // or exposing a signature or key. The real grant is minted at start.
-        signVideoReceiveGrantCandidate(t.trust,key,v,created);
+        signVideoReceiveGrantCandidate(t.trust,key,descriptor,created);
         requireVideoIntakeOwner(await a());if(signal.aborted)deny();
         const planId=randomUUID(),expiresAt=created+600000;
-        const hash=createHash('sha256').update(JSON.stringify(['video-receive-owner-v1',planId,v.sha256,v.byteLength,expiresAt,t.trust.epoch,t.fingerprint,s.host,s.epoch])).digest('hex');
-        plan=Object.freeze({...v,planId,expiresAt,hash,host:s.host,epoch:t.trust.epoch,policyEpoch:s.epoch,fingerprint:t.fingerprint});
+        const hash=createHash('sha256').update(JSON.stringify(['video-receive-owner-v1',planId,descriptor.sha256,descriptor.byteLength,expiresAt,t.trust.epoch,t.fingerprint,s.host,s.epoch,refHash])).digest('hex');
+        plan=Object.freeze({sha256:descriptor.sha256,byteLength:descriptor.byteLength,planId,expiresAt,hash,host:s.host,epoch:t.trust.epoch,policyEpoch:s.epoch,fingerprint:t.fingerprint,referenceHash:refHash});
         approved=false;used=false;return view(plan);
       }finally{busy=false;}
-    },
+  }
+  return Object.freeze({
+    prepare:(v:Descriptor,a:()=>Promise<Access>,signal:AbortSignal)=>prepareInternal(v,a,signal,false),
+    prepareAttachment:(v:VideoIntakeReference,a:()=>Promise<Access>,signal:AbortSignal)=>prepareInternal(v,a,signal,true),
     async review(c:Context,t:string,id:string){
       auth(c,t);const p=live(id);if(approved||busy)deny();await check(p);auth(c,t);
       if(approved||busy)deny();
@@ -62,6 +81,7 @@ export function createVideoReceiveService(d:Readonly<{sessions:OwnerSessionPort;
       try{
         const p=live(plan.planId);requireVideoIntakeOwner(await a());
         validateVideoIntakeReference(v,p.host);
+        if(p.referenceHash!==null&&p.referenceHash!==referenceHash(v))deny();
         if((await d.status()).state!=='idle')deny();
         const {t,s}=await check(p);
         const key=await d.readKey();

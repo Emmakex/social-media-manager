@@ -44,7 +44,7 @@ async function parse(req:IncomingMessage){
   return JSON.parse(Buffer.concat(chunks).toString('utf8')) as unknown;
 }
 const permitted=new Set(['initialize','notifications/initialized','ping','tools/list','tools/call']);
-export async function startOAuthHttpLab(service:PublicationService,policy:McpResourcePolicy,options:Readonly<{port?:number;draftOnly?:boolean;connectionOnly?:boolean;fileProbe?:boolean;videoReferenceProbe?:boolean;videoStatus?:VideoStatusReader;videoIntake?:VideoIntakeExecutor;videoDraft?:VideoDraftExecutor;videoUpload?:VideoUploadTools;videoPublication?:VideoPublication;videoReceive?:Pick<VideoReceiveService,'prepare'>;byteProbe?:ByteProbe;linkedInDrafts?:LinkedInDraftService;linkedInExecution?:LinkedInApprovalService;mediaIngestion?:Pick<Awaited<ReturnType<typeof createMediaPipeline>>,'ingest'>;integratedMedia?:Pick<Awaited<ReturnType<typeof createUnifiedImageComposition>>,'register'>}>={}){
+export async function startOAuthHttpLab(service:PublicationService,policy:McpResourcePolicy,options:Readonly<{port?:number;draftOnly?:boolean;connectionOnly?:boolean;fileProbe?:boolean;videoReferenceProbe?:boolean;videoStatus?:VideoStatusReader;videoIntake?:VideoIntakeExecutor;videoDraft?:VideoDraftExecutor;videoUpload?:VideoUploadTools;videoPublication?:VideoPublication;videoReceive?:Pick<VideoReceiveService,'prepare'|'prepareAttachment'>;byteProbe?:ByteProbe;linkedInDrafts?:LinkedInDraftService;linkedInExecution?:LinkedInApprovalService;mediaIngestion?:Pick<Awaited<ReturnType<typeof createMediaPipeline>>,'ingest'>;integratedMedia?:Pick<Awaited<ReturnType<typeof createUnifiedImageComposition>>,'register'>}>={}){
   const port=options.port??0;
   if(!Number.isInteger(port)||port<0||port>65535)throw Error('invalid port');
   const draftOnly=options.draftOnly===true;
@@ -157,8 +157,8 @@ export async function startOAuthHttpLab(service:PublicationService,policy:McpRes
       if(options.videoReceive){
         const cancellation=new AbortController();
         res.once('close',()=>cancellation.abort());
-        registerVideoReceiveTool(mcp,async()=>{
-          const fresh=await policy.authorize(req.headers.authorization,'social_prepare_video_receive');
+        registerVideoReceiveTool(mcp,async(tool)=>{
+          const fresh=await policy.authorize(req.headers.authorization,tool);
           if(!fresh.ok||cancellation.signal.aborted)throw Error('forbidden');
           return fresh;
         },options.videoReceive,cancellation.signal);
