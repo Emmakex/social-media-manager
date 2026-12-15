@@ -404,3 +404,47 @@ jobs:
       - name: Test real Python to TypeScript private ingestion
         run: |
           SMM_MEDIA_PYTHON="$(command -v python)" node --experimental-strip-types --test test/image-ingestion.integration.ts
+
+
+  # One release only, on the actual merged PR #54 commit after all mandatory
+  # main-branch CI jobs succeed. No deployment or social credentials.
+  release-v030:
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main' && github.repository == 'Emmakex/social-media-manager'
+    needs: [core, media, mongo-image-auth, video-browser, image-review-issuer]
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: write
+      pull-requests: read
+    concurrency:
+      group: smm-release-v0.3.0
+      cancel-in-progress: false
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Publish only the certified v0.3.0 merge
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -Eeuo pipefail
+          test "$RUNNER_ENVIRONMENT" = github-hosted
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          merged=$(gh api "repos/$GITHUB_REPOSITORY/pulls/54" --jq 'if .merged and .base.ref == "main" then .merge_commit_sha else "" end')
+          if [[ "$merged" != "$GITHUB_SHA" ]]; then
+            echo "Not the approved PR 54 merge; no release."
+            exit 0
+          fi
+          test "$(node -p "require('./package.json').version")" = 0.3.0
+          test "$(node -p "require('./package-lock.json').version")" = 0.3.0
+          test "$(node -p "require('./package-lock.json').packages[''].version")" = 0.3.0
+          # Never move an existing tag or overwrite a release.
+          if gh release view v0.3.0 --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+            echo "Release already exists; no write."
+            exit 0
+          fi
+          if [[ -n "$(git ls-remote --tags origin refs/tags/v0.3.0)" ]]; then
+            echo "Tag already exists; refuse implicit reuse." >&2
+            exit 1
+          fi
+          gh release create v0.3.0 --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --title "Social Media Manager v0.3.0" --notes-file docs/releases/v0.3.0.md --latest
