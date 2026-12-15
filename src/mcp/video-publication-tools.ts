@@ -15,7 +15,7 @@ export function registerVideoPublicationTools(server:McpServer,authorize:(name:s
     _meta:{securitySchemes:[{type:'oauth2',scopes:['social:read','social:apply']}]}
   },async(v)=>{try{return result(await d.apply(v.draftId,v.planId,v.hash,()=>authorize('social_apply_video_publish'),signal));}catch{return denied();}});
   server.registerTool('social_get_video_publication_receipt',{
-    description:'Read the durable publication attempt result. Accepted means provider acknowledged, not independently verified visible. Never retry.',
+    description:'Read the durable publication result. Before any attempt, an authenticated owner with social:apply may receive approval {draftId,planId,hash,expiresAt} only for a current exact browser-approved grant. This is read-only and does not authorize or perform publication. Require explicit user request before apply. Accepted means provider acknowledged, not independently verified visible. Never retry.',
     inputSchema:z.strictObject({planId:id}),
     annotations:{readOnlyHint:true,destructiveHint:false,idempotentHint:true,openWorldHint:false},
     _meta:{securitySchemes:[{type:'oauth2',scopes:['social:read']}]}
