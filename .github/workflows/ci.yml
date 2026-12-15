@@ -82,6 +82,7 @@ jobs:
                 [[ "$2" != *@.service ]] || return 65
                 printf '%s\n' "$2" >> "$TRACE"
                 printf '%s\n' "$LOAD"
+                if [[ "$LOAD" == not-found ]]; then return 1; fi
                 ;;
               list-units) printf '%s' "$INSTANCES" ;;
               *) return 64 ;;

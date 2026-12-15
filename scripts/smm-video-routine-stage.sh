@@ -127,7 +127,9 @@ for u in "${units[@]}"; do
     instances=$(systemctl list-units --all --plain --no-legend "${u%@.service}@*.service")
     [[ -z "$instances" ]]
   fi
-  load=$(systemctl show "$probe" -p LoadState --value)
+  # Some systemd releases return nonzero for an absent unit. Only the exact
+  # not-found property is accepted; empty output or any other value fails.
+  load=$(systemctl show "$probe" -p LoadState --value || true)
   [[ "$load" == not-found ]] || { printf 'VIDEO_ROUTINE_UNIT_CONFLICT=%s LoadState=%s\n' "$probe" "$load" >&2; exit 1; }
 done
 sudo mkdir -m 0700 "$provision"
