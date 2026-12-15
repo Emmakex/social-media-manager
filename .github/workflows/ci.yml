@@ -57,6 +57,44 @@ jobs:
           grep -Fq "stat -c '%u:%a:%h:%f'" scripts/smm-video-routine-stage.sh
           grep -Fq ':600:1:8180' scripts/smm-video-routine-stage.sh
           echo VIDEO_LOCK_METADATA_REGRESSION_OK
+      - name: Regression test routine systemd template preflight
+        run: |
+          set -Eeuo pipefail
+          # Exercise the actual preflight loop with a strict systemctl double.
+          # No production unit, filesystem or service is changed.
+          work=$(mktemp -d)
+          trap 'rm -rf -- "$work"' EXIT
+          python3 - "$work/loop.sh" <<'PY'
+          import sys
+          from pathlib import Path
+          s = Path('scripts/smm-video-routine-stage.sh').read_text()
+          start = s.index('for u in "${units[@]}"; do', s.index('stage=fresh-paths'))
+          end = s.index('sudo mkdir -m 0700 "$provision"', start)
+          Path(sys.argv[1]).write_text(s[start:end])
+          PY
+          export TRACE="$work/trace"
+          export LOAD=not-found
+          export INSTANCES=''
+          absent(){ return 0; }
+          systemctl(){
+            case "$1" in
+              show)
+                [[ "$2" != *@.service ]] || return 65
+                printf '%s\n' "$2" >> "$TRACE"
+                printf '%s\n' "$LOAD"
+                ;;
+              list-units) printf '%s' "$INSTANCES" ;;
+              *) return 64 ;;
+            esac
+          }
+          export -f absent systemctl
+          fixture='units=(smm-video-delegated-intake.socket smm-video-delegated-intake@.service smm-video-cleanup@.service smm-video-auto-dispatch.timer); source "$1"'
+          bash -Eeuo pipefail -c "$fixture" bash "$work/loop.sh"
+          grep -Fxq smm-video-delegated-intake@preflight.service "$TRACE"
+          grep -Fxq smm-video-cleanup@preflight.service "$TRACE"
+          if LOAD=loaded bash -Eeuo pipefail -c "$fixture" bash "$work/loop.sh"; then exit 1; fi
+          if INSTANCES=existing bash -Eeuo pipefail -c "$fixture" bash "$work/loop.sh"; then exit 1; fi
+          echo VIDEO_TEMPLATE_PREFLIGHT_REGRESSION_OK
       - name: Validate read-only OVH scripts
         run: bash -n scripts/ovh-preflight.sh && bash -n scripts/ovh-capacity-detail.sh && bash -n scripts/ovh-cleanup-preview.sh && bash -n scripts/private-ovh-bootstrap.sh && bash -n scripts/issuer-lab.sh && bash -n scripts/ovh-private-smoke.sh && bash -n scripts/ovh-private-services.sh && bash -n scripts/ovh-caddy-connection-preflight.sh
       - name: Validate offline realm configuration generator

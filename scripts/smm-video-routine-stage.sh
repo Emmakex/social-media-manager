@@ -105,12 +105,30 @@ absent(){ sudo test ! -e "$1" && sudo test ! -L "$1"; }
 for f in "$target" /run/smm-video-delegated-intake.sock /run/smm-video-cleanup.sock \
   /etc/smm-video-intake/delegated-receive.json /etc/smm-video-intake/delegated-cleanup.json \
   /etc/smm-video-intake/auto-dispatch.enabled "$config/video-receive-key.der" "$config/video-cleanup-key.der" \
-  "$config/video-publication.json"; do absent "$f"; done
+  "$config/video-publication.json"; do
+  stage="fresh-path-$f"
+  absent "$f"
+done
 for u in "${units[@]}"; do
+  stage="fresh-unit-files-$u"
   for d in /etc/systemd/system /run/systemd/system /usr/lib/systemd/system /usr/local/lib/systemd/system /lib/systemd/system; do
     absent "$d/$u"; absent "$d/$u.d"
   done
-  [[ "$(systemctl show "$u" -p LoadState --value || true)" == not-found ]]
+  # A template is a file, not a queryable unit. Ask systemd about a
+  # concrete, never-started instance while retaining the template-file checks.
+  stage="fresh-unit-$u"
+  probe="$u"
+  if [[ "$u" == *@.service ]]; then
+    probe="${u%@.service}@preflight.service"
+    for d in /etc/systemd/system /run/systemd/system /usr/lib/systemd/system /usr/local/lib/systemd/system /lib/systemd/system; do
+      absent "$d/$probe"; absent "$d/$probe.d"
+    done
+    # Reject loaded instances too; never take over an already known worker.
+    instances=$(systemctl list-units --all --plain --no-legend "${u%@.service}@*.service")
+    [[ -z "$instances" ]]
+  fi
+  load=$(systemctl show "$probe" -p LoadState --value)
+  [[ "$load" == not-found ]] || { printf 'VIDEO_ROUTINE_UNIT_CONFLICT=%s LoadState=%s\n' "$probe" "$load" >&2; exit 1; }
 done
 sudo mkdir -m 0700 "$provision"
 locked=1
@@ -183,6 +201,8 @@ for u in "${units[@]}"; do
 done
 files=()
 for u in "${units[@]}"; do files+=("/etc/systemd/system/$u"); done
+stage=verify-unit-files
+# systemd-analyze verify accepts template file paths, unlike systemctl show.
 sudo systemd-analyze verify "${files[@]}"
 sudo systemctl daemon-reload
 stage=verify-disabled
