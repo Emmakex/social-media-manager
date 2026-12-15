@@ -89,7 +89,7 @@ try{
   assert.equal(lines.length,3);assert.equal(lines[2],'');
   const rows=lines.slice(0,2).map(JSON.parse);
   const ph=videoUploadReviewHashCandidate(plan);
-  assert.deepEqual(rows[0],{at:rows[0].at,data:{stage:'claimed',owner:plan.owner,sha256:plan.sha256,byteLength:plan.byteLength,planHash:ph}});
+  assert.deepEqual(rows[0],{at:rows[0].at,data:{stage:'claimed',owner:plan.owner,sha256:plan.sha256,byteLength:plan.byteLength,expiresAt:plan.expiresAt,planHash:ph}});
   assert.deepEqual(rows[1],{at:rows[1].at,data:{stage:'stopped',planHash:ph}});
   assert.equal(raw,rows.map(r=>JSON.stringify(r)+'\n').join(''));
   assert.ok(rows.every(r=>Number.isSafeInteger(r.at)&&r.at>=grant.approvedAt&&r.at<plan.expiresAt)&&rows[1].at>=rows[0].at);
