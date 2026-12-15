@@ -33,7 +33,7 @@ jobs:
       - run: npm run typecheck
       - run: npm run check
       - name: Validate routine video stage script syntax (no execution)
-        run: bash -n scripts/smm-video-routine-stage.sh && bash -n scripts/smm-video-routine-activate.sh
+        run: bash -n scripts/smm-video-routine-stage.sh && bash -n scripts/smm-video-routine-activate.sh && bash -n scripts/smm-video-publication-activate.sh
       - name: Regression test empty broker lock metadata
         run: |
           set -Eeuo pipefail
