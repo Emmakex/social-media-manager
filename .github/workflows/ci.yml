@@ -33,7 +33,42 @@ jobs:
       - run: npm run typecheck
       - run: npm run check
       - name: Validate routine video stage script syntax (no execution)
-        run: bash -n scripts/smm-video-routine-stage.sh && bash -n scripts/smm-video-routine-activate.sh && bash -n scripts/smm-video-publication-activate.sh
+        run: bash -n scripts/smm-video-routine-stage.sh && bash -n scripts/smm-video-routine-activate.sh && bash -n scripts/smm-video-publication-activate.sh && bash -n scripts/smm-video-lock-wait-activate.sh
+      - name: Regression test bounded broker lock contention
+        run: |
+          set -Eeuo pipefail
+          work=$(mktemp -d)
+          trap 'rm -rf -- "$work"' EXIT
+          for unit in preview cleanup; do
+            grep -Fq 'ExecStart=/usr/bin/flock -w 3 -E 75 ' "deploy/video/smm-video-$unit@.service"
+          done
+          (
+            flock -x 9
+            touch "$work/held"
+            sleep 1
+          ) 9>"$work/lock" &
+          holder=$!
+          for i in {1..100}; do test ! -f "$work/held" || break; sleep .01; done
+          test -f "$work/held"
+          rc=0
+          flock -n -E 75 "$work/lock" true || rc=$?
+          test "$rc" = 75
+          flock -w 3 -E 75 "$work/lock" touch "$work/read"
+          wait "$holder"
+          test -f "$work/read"
+          (
+            flock -x 9
+            touch "$work/held2"
+            sleep 4
+          ) 9>"$work/lock" &
+          holder=$!
+          for i in {1..100}; do test ! -f "$work/held2" || break; sleep .01; done
+          test -f "$work/held2"
+          rc=0
+          flock -w 3 -E 75 "$work/lock" touch "$work/must-not-run" || rc=$?
+          test "$rc" = 75
+          test ! -e "$work/must-not-run"
+          wait "$holder"
       - name: Regression test empty broker lock metadata
         run: |
           set -Eeuo pipefail
