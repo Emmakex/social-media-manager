@@ -64,25 +64,38 @@ node="${argv[0]}"
 [[ "$(stat -c '%u:%a:%F' "$HOME/.smm-linkedin-video-attempts")" == "$(id -u):700:directory" ]]
 node_hash=$(sha256sum "$node" | cut -d' ' -f1)
 dropins=$(systemctl --user show "$svc" -p DropInPaths --value)
-stage=storage
+stage=storage-broker-uid
 uid=$(id -u smm-video-broker)
 [[ "$uid" != 0 && "$uid" != 65534 && "$uid" != "$(id -u)" ]]
+stage=storage-directory-metadata
 for d in "$root" "$root/input"; do
-  [[ "$(sudo stat -c '%u:%a:%F' "$d")" == "$uid:700:directory" ]]
+  actual=$(sudo stat -c '%u:%a:%F' "$d")
+  [[ "$actual" == "$uid:700:directory" ]] || { printf 'STORAGE_METADATA_MISMATCH=%s actual=%s expected=%s\n' "$d" "$actual" "$uid:700:directory" >&2; exit 1; }
 done
+stage=storage-journal-metadata
 for db in video-jobs.sqlite video-intake-admissions.sqlite; do
-  [[ "$(sudo stat -c '%u:%a:%F' "$root/$db")" == "$uid:600:regular file" ]]
+  actual=$(sudo stat -c '%u:%a:%F' "$root/$db")
+  [[ "$actual" == "$uid:600:regular file" ]] || { printf 'STORAGE_METADATA_MISMATCH=%s actual=%s expected=%s\n' "$db" "$actual" "$uid:600:regular file" >&2; exit 1; }
 done
-mountpoint -q "$root/input"
+# ubuntu cannot traverse the broker's deliberately private 0700 directory.
+# Inspect the mount as root; never loosen the broker directory permissions.
+stage=storage-private-mount
+sudo mountpoint -q "$root/input"
+stage=storage-lock-metadata
 [[ "$(sudo stat -c '%u:%a:%F' /var/lib/smm-video-capacity/locks/broker.lock)" == "$uid:600:regular file" ]]
 for u in smm-video-status smm-video-preview; do
+  stage="storage-$u-active"
   systemctl is-active --quiet "$u.socket"
+  stage="storage-$u-acl"
   [[ "$(stat -c '%u:%a:%F' "/run/$u.sock")" == "$(id -u):600:socket" ]]
 done
 for u in smm-video-intake smm-video-decoder; do
+  stage="storage-$u-inactive"
   [[ "$(systemctl is-active "$u.socket" || true)" == inactive ]]
 done
+stage=storage-decoder-root
 [[ "$(systemctl show smm-video-decoder@preflight.service -p RootDirectory --value)" == /opt/smm-video-decoder/root ]]
+echo VIDEO_ROUTINE_STORAGE_PREFLIGHT_OK
 stage=fresh-paths
 absent(){ sudo test ! -e "$1" && sudo test ! -L "$1"; }
 for f in "$target" /run/smm-video-delegated-intake.sock /run/smm-video-cleanup.sock \
