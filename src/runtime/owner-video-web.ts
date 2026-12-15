@@ -2,6 +2,7 @@
 // Unmounted review-only browser adapter. Exact Host/TLS and header bounds
 // must be enforced by trusted ingress. Optional broker-backed playback; no execution or public route.
 import type { OwnerSessionPort } from './owner-session.ts';
+import type { VideoReceiveService } from '../service/video-receive-service.ts';
 import type { VideoPublication } from '../service/video-publication.ts';
 import type { OwnerVideoReviewService } from '../service/owner-video-review.ts';
 import type { Context } from '../service/publication-service.ts';
@@ -43,14 +44,43 @@ export class OwnerVideoWeb{
   #service:Pick<OwnerVideoReviewService,'review'|'approve'>;
   #preview?:Pick<OwnerVideoPreviewCandidate,'range'>;
   #publication?:VideoPublication;
+  #receive?:VideoReceiveService;
   #upload?:{service:ReturnType<typeof createVideoUploadApprovalService>;preview:Pick<OwnerVideoPreviewCandidate,'range'>};
-  constructor(sessions:OwnerSessionPort,service:Pick<OwnerVideoReviewService,'review'|'approve'>,preview?:Pick<OwnerVideoPreviewCandidate,'range'>,upload?:{service:ReturnType<typeof createVideoUploadApprovalService>;preview:Pick<OwnerVideoPreviewCandidate,'range'>},publication?:VideoPublication){this.#sessions=sessions;this.#service=service;this.#preview=preview;this.#upload=upload;this.#publication=publication;}
+  constructor(sessions:OwnerSessionPort,service:Pick<OwnerVideoReviewService,'review'|'approve'>,preview?:Pick<OwnerVideoPreviewCandidate,'range'>,upload?:{service:ReturnType<typeof createVideoUploadApprovalService>;preview:Pick<OwnerVideoPreviewCandidate,'range'>},publication?:VideoPublication,receive?:VideoReceiveService){this.#sessions=sessions;this.#service=service;this.#preview=preview;this.#upload=upload;this.#publication=publication;this.#receive=receive;}
   async handle(r:Request){
     if(r.url.length>2048||!r.url.startsWith('/owner/video/')||/[\\#\r\n]/.test(r.url))return denied();
     let u:URL;try{u=new URL(r.url,origin);}catch{return denied();}
     if(u.origin!==origin||u.pathname!==r.url.split('?')[0])return denied();
     const t=token(r.cookie);
     try{
+      if(u.pathname.startsWith('/owner/video/receive/')){
+        if(!this.#receive||!r.signal||r.signal.aborted)return denied();
+        const service=this.#receive,reviewPath=(p:string)=>'/owner/video/receive/review?planId='+p;
+        if(r.method==='GET'&&u.pathname==='/owner/video/receive/review'&&!r.body){
+          const p=u.searchParams.get('planId');if(!id(p))return denied();
+          if(exact(u.searchParams,['planId','utm_source'])&&u.searchParams.get('utm_source')==='chatgpt.com')return reply(303,'',{location:reviewPath(p)});
+          if(!exact(u.searchParams,['planId']))return denied();
+          if(!t||!this.#sessions.authenticated(t))return reply(200,page('Acceso a recepción privada','<form method="post" action="/owner/video/receive/login">'+hidden('planId',p)+'<label for="password">Clave del propietario</label><input id="password" type="password" name="password" maxlength="64" autocomplete="current-password" required><button type="submit">Acceder</button></form>'));
+          const v=await service.review(context,t,p);
+          if(!this.#sessions.authenticated(t)||v.planId!==p||!hex(v.hash)||!hex(v.csrf)||!hex(v.sha256)||v.publicationEnabled!==false)return denied();
+          return reply(200,page('Autorizar recepción privada','<p>Comprueba el tamaño y SHA-256 del archivo original. Solo se recibirá y validará en el servidor privado; no se enviará a LinkedIn.</p><p>'+v.byteLength+' bytes</p><p>SHA-256: <code>'+h(v.sha256)+'</code></p><p>Caduca: '+h(new Date(v.expiresAt).toISOString())+'</p><form method="post" action="/owner/video/receive/approve">'+hidden('planId',p)+hidden('hash',v.hash)+hidden('csrf',v.csrf)+'<label><input type="checkbox" name="confirm" value="receive-only" required> Autorizo recibir exclusivamente este archivo.</label><button type="submit">Autorizar recepción</button></form>'));
+        }
+        if(r.method!=='POST'||u.search||r.origin!==origin||!/^application\/x-www-form-urlencoded(?:;\s*charset=utf-8)?$/i.test(r.contentType??'')||
+          typeof r.body!=='string'||Buffer.byteLength(r.body)>4096)return denied();
+        const f=new URLSearchParams(r.body),p=f.get('planId');if(!id(p))return denied();
+        if(u.pathname==='/owner/video/receive/login'&&exact(f,['planId','password'])){
+          const s=await this.#sessions.login(f.get('password')??'');if(!s)return denied();
+          return reply(303,'',{location:reviewPath(p),'set-cookie':cookieName+'='+s+'; Path=/; Secure; HttpOnly; SameSite=Strict; Max-Age=600'});
+        }
+        if(u.pathname==='/owner/video/receive/approve'&&exact(f,['planId','hash','csrf','confirm'])){
+          const hash=f.get('hash'),csrf=f.get('csrf');
+          if(!t||!this.#sessions.authenticated(t)||!hex(hash)||!hex(csrf)||f.get('confirm')!=='receive-only')return denied();
+          const v=await service.approve(context,t,p,hash,csrf,'receive-only');
+          if(v.planId!==p||v.state!=='receive-approved')return denied();
+          return reply(200,page('Recepción autorizada','<p>Vuelve a ChatGPT y solicita recibir el MP4. Esta página no ha transferido ni publicado nada.</p>'));
+        }
+        return denied();
+      }
       if(u.pathname.startsWith('/owner/video/upload/')){
         if(!this.#upload||!r.signal||r.signal.aborted)return denied();
         const service=this.#upload.service,signal=r.signal;

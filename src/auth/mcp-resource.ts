@@ -35,6 +35,7 @@ type Dependencies = {
   videoReview?:boolean;
   videoUpload?:boolean;
   videoPublication?:boolean;
+  videoReceive?:boolean;
 };
 type Failure = {ok:false;status:401|403;challenge:string};
 type Success = {ok:true;context:Context;scopes:readonly string[];compatibilityOnly?:true};
@@ -55,6 +56,7 @@ export class McpResourcePolicy {
     const u=httpsUrl(cfg.resource);
     httpsUrl(cfg.issuer);
     if(u.pathname!=='/mcp')throw Error('expected /mcp resource');
+    if(deps.videoReceive===true&&!deps.videoUpload)throw Error('delegated video receive requires upload mode');
     if(deps.videoPublication===true&&!deps.videoUpload)throw Error('video publication requires upload mode');
     if(deps.videoUpload===true&&!deps.videoReview)throw Error('video upload requires video review mode');
     if(deps.videoReview===true&&!deps.videoIntake)throw Error('video review requires intake mode');
@@ -72,6 +74,7 @@ export class McpResourcePolicy {
     this.#deps=deps;
     this.#metadataUrl=u.origin+'/.well-known/oauth-protected-resource/mcp';
   }
+  get videoReceive(){return this.#deps.videoReceive===true;}
   get videoPublication(){return this.#deps.videoPublication===true;}
   get videoUpload(){return this.#deps.videoUpload===true;}
   get videoReview(){return this.#deps.videoReview===true;}
@@ -101,7 +104,7 @@ export class McpResourcePolicy {
     // Initialization/discovery calls have no tool scope but still require a valid identity.
     if(this.linkedInDraftOnly&&tool!==undefined&&!['social_create_draft','social_preview_post'].includes(tool)&&!(this.#deps.retainedMediaCompatibility&&tool==='social_get_status'))return this.#deny(403);
     const videoProbeTool=(this.videoReferenceProbe&&tool==='social_check_video_reference')||(this.videoStatus&&tool==='social_get_video_status');
-    const videoIntakeTool=this.videoIntake&&tool==='social_ingest_video';
+    const videoIntakeTool=this.videoIntake&&(tool==='social_ingest_video'||(this.videoReceive&&tool==='social_prepare_video_receive'));
     const videoDraftTool=this.videoReview&&tool==='social_create_video_draft';
     const postScope=this.videoPublication?(tool==='social_apply_video_publish'?'social:apply':tool==='social_get_video_publication_receipt'?'social:read':undefined):undefined;
     const uploadScope=this.videoUpload?(tool==='social_prepare_video_upload'?'social:draft':tool==='social_start_video_upload'?'social:apply':tool==='social_get_video_upload_status'?'social:read':undefined):undefined;

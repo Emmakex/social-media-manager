@@ -10,7 +10,8 @@ import { publicIpv4,reviewedDownloadTarget } from './chatgpt-image-download.ts';
 import { ROUTINE_MEDIA_HOST,ROUTINE_MEDIA_UK_HOST } from '../runtime/routine-media-policy.ts';
 import { stageVideoReplyCandidate,VIDEO_STAGE_MAX_BYTES } from './chatgpt-video-stage.ts';
 import { createHash } from 'node:crypto';
-import { sendInstalledVideoIntakeCandidate } from '../runtime/video-intake-socket.ts';
+import type { SignedVideoReceiveGrant } from '../runtime/video-receive-delegation.ts';
+import { sendInstalledDelegatedVideoIntakeCandidate,sendInstalledVideoIntakeCandidate } from '../runtime/video-intake-socket.ts';
 
 export const VIDEO_TOTAL_MS=120_000;
 export const VIDEO_IDLE_MS=10_000;
@@ -164,4 +165,15 @@ export async function forwardInstalledVideoCandidate(raw:string,host:string,decl
       forwardVideoReplyCandidate({status:response.statusCode??0,headers:response.headers,body:response,complete:()=>response.complete},
         approved,authorize,sendInstalledVideoIntakeCandidate,signal),outer);
   }catch{denied();}
+}
+
+export async function forwardInstalledDelegatedVideoCandidate(raw:string,host:string,grant:SignedVideoReceiveGrant,
+  authorize:()=>Promise<void>,outer?:AbortSignal){
+  if(outer?.aborted)denied();await authorize();
+  return withVideoResponseCandidate(raw,host,'video/mp4',(response,signal)=>
+    forwardVideoReplyCandidate({status:response.statusCode??0,headers:response.headers,body:response,complete:()=>response.complete},
+      grant.approval,authorize,async(d,body,s)=>{
+        if(d.sha256!==grant.approval.sha256||d.byteLength!==grant.approval.byteLength)denied();
+        return sendInstalledDelegatedVideoIntakeCandidate(grant,body,s);
+      },signal),outer);
 }

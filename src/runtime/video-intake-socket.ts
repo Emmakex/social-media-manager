@@ -6,7 +6,8 @@ import { lstat,realpath,chmod } from 'node:fs/promises';
 import { join,resolve } from 'node:path';
 import { acceptVideoIntakeCandidate } from './video-intake-handler.ts';
 import { decodeVideoWorkerMessage,VIDEO_WORKER_MESSAGE_MAX } from './video-worker-contract.ts';
-import { encodeVideoIntakeHeaderCandidate,parseVideoIntakeHeaderCandidate } from './video-intake-frame.ts';
+import { type SignedVideoReceiveGrant } from './video-receive-delegation.ts';
+import { encodeDelegatedVideoIntakeHeaderCandidate,encodeVideoIntakeHeaderCandidate,parseVideoIntakeHeaderCandidate } from './video-intake-frame.ts';
 import { createConnection } from 'node:net';
 import { once } from 'node:events';
 type Approved=Readonly<{sha256:string;byteLength:number}>;
@@ -88,8 +89,17 @@ export async function sendInstalledVideoIntakeCandidate(approved:Approved,body:A
   if(await realpath('/run')!=='/run'||!root.isDirectory()||root.uid!==0||(root.mode&0o022)!==0||!process.getuid?.()||process.getuid()===65534)deny();
   return sendToVideoSocketCandidate('/run/smm-video-intake.sock',approved,body,signal);
 }
-async function sendToVideoSocketCandidate(path:string,approved:Approved,body:AsyncIterable<Uint8Array>,signal?:AbortSignal){
-  const header=parseVideoIntakeHeaderCandidate({version:1,operation:'receive',...approved});
+export async function sendDelegatedVideoIntakeSocketCandidate(socketRoot:string,grant:SignedVideoReceiveGrant,body:AsyncIterable<Uint8Array>,signal?:AbortSignal){
+  return sendToVideoSocketCandidate(await endpoint(socketRoot),grant.approval,body,signal,grant);
+}
+export async function sendInstalledDelegatedVideoIntakeCandidate(grant:SignedVideoReceiveGrant,body:AsyncIterable<Uint8Array>,signal?:AbortSignal){
+  const root=await lstat('/run');
+  if(await realpath('/run')!=='/run'||!root.isDirectory()||root.uid!==0||(root.mode&0o022)!==0||!process.getuid?.()||process.getuid()===65534)deny();
+  return sendToVideoSocketCandidate('/run/smm-video-delegated-intake.sock',grant.approval,body,signal,grant);
+}
+async function sendToVideoSocketCandidate(path:string,approved:Approved,body:AsyncIterable<Uint8Array>,signal?:AbortSignal,grant?:SignedVideoReceiveGrant){
+  const header=parseVideoIntakeHeaderCandidate({version:1,operation:'receive',sha256:approved.sha256,byteLength:approved.byteLength});
+  const encoded=grant?encodeDelegatedVideoIntakeHeaderCandidate(grant,Date.now()):encodeVideoIntakeHeaderCandidate(header);
   await checkSocket(path);
   if(signal?.aborted)deny();
   const socket=createConnection({path,allowHalfOpen:true});
@@ -117,7 +127,7 @@ async function sendToVideoSocketCandidate(path:string,approved:Approved,body:Asy
       await new Promise<void>((ok,fail)=>socket.write(b,e=>e?fail(e):ok()));
     }
     phase='header';
-    await write(encodeVideoIntakeHeaderCandidate(header));
+    await write(encoded);
     phase='body';
     for await(const b of body){
       if(!(b instanceof Uint8Array)||b.byteLength>header.byteLength-n)deny();

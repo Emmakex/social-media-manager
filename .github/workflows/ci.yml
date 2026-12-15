@@ -140,8 +140,11 @@ jobs:
           "$SMM_BROWSER_BIN" --version
           if [[ ! -x /usr/bin/ffmpeg ]]; then
             echo VIDEO_BROWSER_FFMPEG_INSTALL_HOSTED_RUNNER_ONLY
-            sudo apt-get update -qq
-            sudo apt-get install -y --no-install-recommends ffmpeg
+            # Only Ubuntu's signed distribution repositories are needed.
+            test -f /etc/apt/sources.list.d/ubuntu.sources
+            apt_sources=(-o Dir::Etc::sourcelist=/etc/apt/sources.list.d/ubuntu.sources -o Dir::Etc::sourceparts=-)
+            sudo apt-get "${apt_sources[@]}" update -qq
+            sudo apt-get "${apt_sources[@]}" install -y --no-install-recommends ffmpeg
           fi
           /usr/bin/ffmpeg -version > "$RUNNER_TEMP/smm-video-ffmpeg-version.txt"
           head -n 1 "$RUNNER_TEMP/smm-video-ffmpeg-version.txt"
