@@ -30,7 +30,8 @@ test('preview service template has a distinct private socket and no writer or pr
   const read=(name:string)=>readFileSync(new URL('../deploy/video/'+name,import.meta.url),'utf8');
   const s=read('smm-video-preview.socket'),u=read('smm-video-preview@.service');
   for(const x of ['ListenStream=/run/smm-video-preview.sock','SocketUser=ubuntu','SocketMode=0600','Accept=yes','MaxConnections=1'])assert.ok(s.includes(x));
-  for(const x of ['User=smm-video-broker','PrivateNetwork=yes','ProtectHome=yes','ProtectSystem=strict','ReadOnlyPaths=/var/lib/smm-video-broker /var/lib/smm-video-broker/input /var/lib/smm-video-capacity','flock -n -E 75','StandardInput=socket','StandardOutput=socket','RuntimeMaxSec=16s'])assert.ok(u.includes(x));
+  for(const x of ['User=smm-video-broker','PrivateNetwork=yes','ProtectHome=yes','ProtectSystem=strict','ReadOnlyPaths=/var/lib/smm-video-broker /var/lib/smm-video-broker/input /var/lib/smm-video-capacity','flock -w 3 -E 75','StandardInput=socket','StandardOutput=socket','RuntimeMaxSec=16s'])assert.ok(u.includes(x));
+  assert.ok(!u.includes('flock -n '));
   assert.ok(!u.includes('ReadWritePaths='));
   assert.ok(!u.includes('EnvironmentFile='));
 });
