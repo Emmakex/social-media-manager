@@ -34,6 +34,29 @@ jobs:
       - run: npm run check
       - name: Validate routine video stage script syntax (no execution)
         run: bash -n scripts/smm-video-routine-stage.sh
+      - name: Regression test empty broker lock metadata
+        run: |
+          set -Eeuo pipefail
+          work=$(mktemp -d)
+          trap 'rm -rf -- "$work"' EXIT
+          lock="$work/broker.lock"
+          install -m 0600 /dev/null "$lock"
+          expected="$(id -u):600:1:8180"
+          actual(){ stat -c '%u:%a:%h:%f' "$1"; }
+          test "$(actual "$lock")" = "$expected"
+          ln -s "$lock" "$work/symlink"
+          test "$(actual "$work/symlink")" != "$expected"
+          ln "$lock" "$work/hardlink"
+          test "$(actual "$lock")" != "$expected"
+          rm "$work/hardlink"
+          chmod 0644 "$lock"
+          test "$(actual "$lock")" != "$expected"
+          chmod 0600 "$lock"
+          printf x > "$lock"
+          test "$(actual "$lock")" = "$expected"
+          grep -Fq "stat -c '%u:%a:%h:%f'" scripts/smm-video-routine-stage.sh
+          grep -Fq ':600:1:8180' scripts/smm-video-routine-stage.sh
+          echo VIDEO_LOCK_METADATA_REGRESSION_OK
       - name: Validate read-only OVH scripts
         run: bash -n scripts/ovh-preflight.sh && bash -n scripts/ovh-capacity-detail.sh && bash -n scripts/ovh-cleanup-preview.sh && bash -n scripts/private-ovh-bootstrap.sh && bash -n scripts/issuer-lab.sh && bash -n scripts/ovh-private-smoke.sh && bash -n scripts/ovh-private-services.sh && bash -n scripts/ovh-caddy-connection-preflight.sh
       - name: Validate offline realm configuration generator

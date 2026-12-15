@@ -82,7 +82,11 @@ done
 stage=storage-private-mount
 sudo mountpoint -q "$root/input"
 stage=storage-lock-metadata
-[[ "$(sudo stat -c '%u:%a:%F' /var/lib/smm-video-capacity/locks/broker.lock)" == "$uid:600:regular file" ]]
+# GNU stat %F distinguishes empty regular files; check the numeric st_mode
+# (0100600 == 0x8180), owner and single link instead, including empty locks.
+lock=/var/lib/smm-video-capacity/locks/broker.lock
+actual=$(sudo stat -c '%u:%a:%h:%f' "$lock")
+[[ "$actual" == "$uid:600:1:8180" ]] || { printf 'STORAGE_LOCK_METADATA_MISMATCH actual=%s expected=%s\n' "$actual" "$uid:600:1:8180" >&2; exit 1; }
 for u in smm-video-status smm-video-preview; do
   stage="storage-$u-active"
   systemctl is-active --quiet "$u.socket"
