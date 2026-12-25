@@ -53,3 +53,45 @@ test('target rejection records only fixed reason and narrowly shaped storage hos
   }
  }finally{console.error=previous;}
 });
+
+test('operator opt-in reference-only image intake reports a canonical hostname without retrieving or storing',async()=>{
+ const previousFlag=process.env.SMM_MEDIA_REFERENCE_ONLY;
+ const logs:string[]=[];const previousLog=console.error;
+ process.env.SMM_MEDIA_REFERENCE_ONLY='1';
+ console.error=(...a:unknown[])=>{logs.push(a.join(' '));};
+ let externalCalls=0;
+ const notInvoked=async()=>{externalCalls++;throw Error(secret);};
+ const deps={...fixture(),retrieve:notInvoked,normalize:notInvoked,persist:notInvoked};
+ try{
+  for(const [url,host] of [
+   ['https://files.example.test/image?token='+secret,'files.example.test'],
+   ['https://unknown.example.test/image?token='+secret,'unknown.example.test'],
+   ['https://newstorage123.blob.core.windows.net/path?token='+secret,'newstorage123.blob.core.windows.net'],
+   ['https://127.0.0.1/image?token='+secret,null],
+  ] as const){
+   logs.length=0;
+   await assert.rejects(createMediaIngestion(deps)({...args,image:{...args.image,download_url:url}}),
+     (e:unknown)=>e instanceof MediaIngestionFailure&&e.stage==='TARGET');
+   assert.deepEqual(logs,[...(host?['MEDIA_TARGET_DIAGNOSTIC_HOST='+host]:[]),
+     'MEDIA_TARGET_REJECTED reason=REFERENCE_ONLY','MEDIA_INGEST_REJECTED stage=TARGET']);
+   assert.doesNotMatch(logs.join(' '),new RegExp(secret));
+  }
+  logs.length=0;
+  await assert.rejects(createMediaIngestion(deps)({...args,image:{...args.image,download_url:'https://files.example.test/a/../image?token='+secret}}),
+    (e:unknown)=>e instanceof MediaIngestionFailure&&e.stage==='TARGET');
+  assert.deepEqual(logs,['MEDIA_TARGET_REJECTED reason=NONCANONICAL','MEDIA_INGEST_REJECTED stage=TARGET']);
+  logs.length=0;
+  await assert.rejects(createMediaIngestion({...deps,authorize:async()=>fail()})(args),
+    (e:unknown)=>e instanceof MediaIngestionFailure&&e.stage==='INITIAL_AUTH');
+  assert.deepEqual(logs,['MEDIA_INGEST_REJECTED stage=INITIAL_AUTH']);
+  logs.length=0;
+  await assert.rejects(createMediaIngestion({...deps,readPolicy:async()=>fail()})(args),
+    (e:unknown)=>e instanceof MediaIngestionFailure&&e.stage==='INITIAL_GATE');
+  assert.deepEqual(logs,['MEDIA_INGEST_REJECTED stage=INITIAL_GATE']);
+  assert.equal(externalCalls,0);
+ }finally{
+  console.error=previousLog;
+  if(previousFlag===undefined)delete process.env.SMM_MEDIA_REFERENCE_ONLY;
+  else process.env.SMM_MEDIA_REFERENCE_ONLY=previousFlag;
+ }
+});
