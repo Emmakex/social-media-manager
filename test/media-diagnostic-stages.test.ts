@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { createMediaIngestion,MediaIngestionFailure,type MediaDependencies } from '../src/service/media-ingestion.ts';
+import { IMAGE_V3_HOSTS,IMAGE_EU_CONTENT_HOST } from '../src/core/image-destinations.ts';
 const secret='PRIVATE_TEST_SENTINEL';
 const args={image:{file_id:secret,download_url:'https://files.example.test/image?token='+secret,mime_type:'image/png'},alt_text:secret};
 const bytes=Buffer.from('fixture');
@@ -94,4 +95,21 @@ test('operator opt-in reference-only image intake reports a canonical hostname w
   if(previousFlag===undefined)delete process.env.SMM_MEDIA_REFERENCE_ONLY;
   else process.env.SMM_MEDIA_REFERENCE_ONLY=previousFlag;
  }
+});
+
+test('ingestion boundary rejects arbitrary three-host lists and the content host outside exact image v3',async()=>{
+ let retrieved=0;
+ const d=fixture();
+ d.retrieve=async()=>{retrieved++;throw Error(secret);};
+ for(const hosts of [
+  ['files.example.test','other.example.test','third.example.test'],
+  [IMAGE_EU_CONTENT_HOST],
+  [IMAGE_V3_HOSTS[0],IMAGE_EU_CONTENT_HOST],
+  [IMAGE_V3_HOSTS[0],IMAGE_EU_CONTENT_HOST,IMAGE_V3_HOSTS[1]],
+  [...IMAGE_V3_HOSTS,'other.example.test']
+ ]){
+  d.readPolicy=async()=>({enabled:true,epoch:'fixture',host:hosts[0],allowedHosts:hosts,expiresAt:2000});
+  await assert.rejects(createMediaIngestion(d)(args),(e:unknown)=>e instanceof MediaIngestionFailure&&e.stage==='INITIAL_GATE');
+ }
+ assert.equal(retrieved,0);
 });

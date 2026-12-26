@@ -1,7 +1,7 @@
 // Copyright (c) 2026 Eduardo Yauri. All rights reserved.
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { ROUTINE_MEDIA_HOST,ROUTINE_MEDIA_UK_HOST } from '../src/runtime/routine-media-policy.ts';
+import { ROUTINE_MEDIA_HOST,ROUTINE_MEDIA_UK_HOST,ROUTINE_IMAGE_CONTENT_HOST } from '../src/runtime/routine-media-policy.ts';
 import { videoTargetCandidate,selectVideoAddressCandidate,videoRequestCandidate,checkVideoRawHeadersCandidate,
   retrieveVideoCandidate,VIDEO_TOTAL_MS,VIDEO_IDLE_MS } from '../src/providers/chatgpt-video-download.ts';
 const host=ROUTINE_MEDIA_HOST,raw='https://'+host+'/synthetic/video.mp4?fixture=1';
@@ -11,6 +11,7 @@ test('exact explicit compiled host and MP4 declaration only',()=>{
   for(const [url,h,m] of [
     [raw,ROUTINE_MEDIA_UK_HOST,'video/mp4'],[raw,host,'image/png'],
     ['https://example.com/v?fixture=1','example.com','video/mp4'],
+    [raw.replace(host,ROUTINE_IMAGE_CONTENT_HOST),ROUTINE_IMAGE_CONTENT_HOST,'video/mp4'],
     [raw.replace('https:','http:'),host,'video/mp4'],
     [raw.replace(host,host+':444'),host,'video/mp4'],
     [raw.replace(host,'user@'+host),host,'video/mp4'],
@@ -44,6 +45,7 @@ test('raw response header boundary rejects duplicates, missing length and transf
 });
 test('invalid target and pre-aborted request fail closed before DNS; no network fixture',async()=>{
   await assert.rejects(retrieveVideoCandidate('/not-used','https://example.com/v?q=1','example.com','video/mp4'),{message:'video retrieval rejected or unavailable'});
+  await assert.rejects(retrieveVideoCandidate('/not-used',raw.replace(host,ROUTINE_IMAGE_CONTENT_HOST),ROUTINE_IMAGE_CONTENT_HOST,'video/mp4'),{message:'video retrieval rejected or unavailable'});
   const c=new AbortController();c.abort();
   await assert.rejects(retrieveVideoCandidate('/not-used',raw,host,'video/mp4',c.signal),{message:'video retrieval rejected or unavailable'});
 });

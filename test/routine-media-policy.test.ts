@@ -4,7 +4,7 @@ import assert from 'node:assert/strict';
 import { mkdtemp,mkdir,chmod,writeFile,rm,unlink,symlink,link,readdir } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { createRoutineMediaAuthority,parseRoutineMediaPolicy,ROUTINE_POLICY,ROUTINE_MEDIA_HOST,ROUTINE_MEDIA_UK_HOST,ROUTINE_REQUEST_MS } from '../src/runtime/routine-media-policy.ts';
+import { createRoutineMediaAuthority,parseRoutineMediaPolicy,ROUTINE_POLICY,ROUTINE_MEDIA_HOST,ROUTINE_MEDIA_UK_HOST,ROUTINE_IMAGE_CONTENT_HOST,ROUTINE_REQUEST_MS } from '../src/runtime/routine-media-policy.ts';
 import { createMediaRuntime,MEDIA_ROOT,MEDIA_GATE } from '../src/runtime/media-runtime.ts';
 const initial=1700000000000;
 const policy={mode:'owner-confirmed-media-v1',epoch:'a'.repeat(64),host:ROUTINE_MEDIA_HOST,ingestionEnabled:true,executionEnabled:true};
@@ -86,5 +86,53 @@ test('second exact destination requires explicit v2 operator policy; no wildcard
   await assert.rejects(runtime.ingest(input(ROUTINE_MEDIA_UK_HOST+'.example'),authorize));
   assert.deepEqual(seen,[[ROUTINE_MEDIA_HOST],[ROUTINE_MEDIA_UK_HOST]]);
   await write(path,policy);await assert.rejects(runtime.ingest(input(ROUTINE_MEDIA_UK_HOST),authorize));assert.equal(seen.length,2);
+ }finally{await runtime.close();}
+}));
+
+test('image-only v3 accepts precisely the third reviewed hostname, with explicit policy migration',async()=>fixture(async(dir,path)=>{
+ const {host:_,...flags}=policy;
+ const v2={...flags,mode:'owner-confirmed-media-v2',hosts:[ROUTINE_MEDIA_HOST,ROUTINE_MEDIA_UK_HOST]};
+ const v3={...flags,epoch:'c'.repeat(64),mode:'owner-confirmed-media-v3',hosts:[...v2.hosts,ROUTINE_IMAGE_CONTENT_HOST]};
+ assert.deepEqual(parseRoutineMediaPolicy(v3).allowedHosts,v3.hosts);
+ assert.deepEqual(parseRoutineMediaPolicy(v2).allowedHosts,v2.hosts);
+ for(const bad of [
+  {...policy,host:ROUTINE_IMAGE_CONTENT_HOST},
+  {...v2,hosts:v3.hosts},
+  {...v2,hosts:[ROUTINE_MEDIA_HOST,ROUTINE_IMAGE_CONTENT_HOST]},
+  {...v3,hosts:v2.hosts},
+  {...v3,hosts:[...v2.hosts,'*.oaiusercontent.com']},
+  {...v3,hosts:[...v2.hosts,'sdmntprukwest.oaiusercontent.com']},
+  {...v3,hosts:[...v2.hosts,ROUTINE_IMAGE_CONTENT_HOST+'.example']},
+  {...v3,hosts:[...v2.hosts,ROUTINE_IMAGE_CONTENT_HOST,'.example']},
+  {...v3,hosts:[ROUTINE_MEDIA_HOST,ROUTINE_IMAGE_CONTENT_HOST,ROUTINE_MEDIA_UK_HOST]},
+  {...v3,hosts:[ROUTINE_MEDIA_HOST,ROUTINE_MEDIA_UK_HOST,ROUTINE_MEDIA_UK_HOST]},
+  {...v3,host:ROUTINE_MEDIA_HOST},
+ ])assert.throws(()=>parseRoutineMediaPolicy(bad));
+ const a=createRoutineMediaAuthority(dir,()=>initial);
+ await write(path,v2);
+ const original=await a.executionEpoch();
+ const bytes=Buffer.from([137,80,78,71,13,10,26,10,1,2,3]);
+ const normalized=Buffer.concat([Buffer.from(JSON.stringify({mime:'image/png',width:1,height:1,byteLength:bytes.length})+'\n'),bytes]);
+ const seen:string[][]=[];
+ let changeDuringDownload=false;
+ const runtime=await createMediaRuntime(dir,{now:()=>initial,routinePolicy:a.ingestion,normalize:async()=>normalized,
+  retrieve:async(_url,hosts)=>{seen.push([...hosts]);if(changeDuringDownload)await write(path,{...v2,epoch:'d'.repeat(64)});return {bytes,mime:'image/png' as const};}});
+ const authorize=async()=>({context:{actorId:'smm-owner',workspaceId:'smm-owner-workspace',channel:'mcp'},scopes:['social:read','social:media:ingest']});
+ const input=(host:string)=>({image:{file_id:'fixture',download_url:'https://'+host+'/image?fixture=1',mime_type:'image/png'},alt_text:'fixture'});
+ try{
+  await assert.rejects(runtime.ingest(input(ROUTINE_IMAGE_CONTENT_HOST),authorize));assert.deepEqual(seen,[]);
+  await write(path,v3);assert.notEqual(await a.executionEpoch(),original);
+  for(const host of v3.hosts){
+   const result=await runtime.ingest(input(host),authorize);assert.equal(result.publicationEnabled,false);assert.equal(result.normalized,true);
+  }
+  for(const host of ['sdmntprukwest.oaiusercontent.com',ROUTINE_IMAGE_CONTENT_HOST+'.example',ROUTINE_IMAGE_CONTENT_HOST+'.'])
+   await assert.rejects(runtime.ingest(input(host),authorize));
+  assert.deepEqual(seen,v3.hosts.map(h=>[h]));
+  const before=await readdir(join(dir,MEDIA_ROOT));
+  changeDuringDownload=true;
+  await assert.rejects(runtime.ingest(input(ROUTINE_IMAGE_CONTENT_HOST),authorize));
+  assert.deepEqual(await readdir(join(dir,MEDIA_ROOT)),before);
+  await assert.rejects(runtime.ingest(input(ROUTINE_IMAGE_CONTENT_HOST),authorize));
+  assert.equal(seen.length,4);
  }finally{await runtime.close();}
 }));
