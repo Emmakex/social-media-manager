@@ -4,7 +4,7 @@ import assert from 'node:assert/strict';
 import { mkdtemp,realpath,writeFile,chmod,rm,symlink,unlink } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { ROUTINE_MEDIA_HOST,ROUTINE_MEDIA_UK_HOST } from '../src/runtime/routine-media-policy.ts';
+import { ROUTINE_MEDIA_HOST,ROUTINE_MEDIA_UK_HOST,ROUTINE_IMAGE_CONTENT_HOST } from '../src/runtime/routine-media-policy.ts';
 import { VIDEO_STAGE_MAX_BYTES } from '../src/providers/chatgpt-video-stage.ts';
 import { VIDEO_POLICY_FILE,VIDEO_GRANT_MS,VIDEO_ASSET_TTL_MS,VIDEO_QUOTA_BYTES,
   parseVideoPolicyCandidate,readVideoPolicyCandidate,createVideoAuthorityCandidate,createVideoQuotaCandidate } from '../src/runtime/routine-video-policy.ts';
@@ -19,7 +19,7 @@ async function setPolicy(root:string,p=policy){
 test('dedicated policy accepts exact schema only; no publication grant or image-policy reuse',()=>{
   assert.deepEqual(parseVideoPolicyCandidate(policy),policy);
   for(const p of [{...policy,executionEnabled:true},{...policy,mode:'owner-confirmed-media-v1'},
-    {...policy,host:'*.blob.core.windows.net'},{...policy,epoch:'short'}, {...policy,ingestionEnabled:'true'}])
+    {...policy,host:'*.blob.core.windows.net'},{...policy,host:ROUTINE_IMAGE_CONTENT_HOST},{...policy,mode:'owner-confirmed-media-v3'},{...policy,epoch:'short'}, {...policy,ingestionEnabled:'true'}])
     assert.throws(()=>parseVideoPolicyCandidate(p));
 });
 test('policy file must be canonical, private, owner-owned and not symlinked',async()=>{
@@ -38,6 +38,7 @@ test('authority rejects absence, wrong host, expiry, foreign grants and restart'
     await assert.rejects(a.issue(ROUTINE_MEDIA_HOST,now+1000));
     await setPolicy(root);
     await assert.rejects(a.issue(ROUTINE_MEDIA_UK_HOST,now+1000));
+    await assert.rejects(a.issue(ROUTINE_IMAGE_CONTENT_HOST,now+1000));
     await assert.rejects(a.issue(ROUTINE_MEDIA_HOST,now+VIDEO_GRANT_MS+1));
     const g=await a.issue(ROUTINE_MEDIA_HOST,now+1000);await a.check(g);
     assert.equal(g.publicationEnabled,false);

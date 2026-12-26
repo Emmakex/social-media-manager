@@ -5,22 +5,25 @@ import { lstat,open,realpath } from 'node:fs/promises';
 import { join,resolve } from 'node:path';
 import { createHash,randomBytes } from 'node:crypto';
 import type { MediaPolicy } from '../service/media-ingestion.ts';
+import { IMAGE_EU_BLOB_HOST,IMAGE_UK_BLOB_HOST,IMAGE_EU_CONTENT_HOST,IMAGE_V3_HOSTS,isExactImageV3Hosts } from '../core/image-destinations.ts';
 export const ROUTINE_POLICY='routine-media.json';
-export const ROUTINE_MEDIA_HOST='oaisdmntprnortheu.blob.core.windows.net';
-export const ROUTINE_MEDIA_UK_HOST='oaisdmntprukwest.blob.core.windows.net';
+// Preserve the two legacy constants used by the independent video authority.
+export const ROUTINE_MEDIA_HOST=IMAGE_EU_BLOB_HOST;
+export const ROUTINE_MEDIA_UK_HOST=IMAGE_UK_BLOB_HOST;
+export const ROUTINE_IMAGE_CONTENT_HOST=IMAGE_EU_CONTENT_HOST;
 export const ROUTINE_REQUEST_MS=120000;
 export function parseRoutineMediaPolicy(raw:unknown){
   if(!raw||typeof raw!=='object'||Array.isArray(raw)||Object.getPrototypeOf(raw)!==Object.prototype)throw Error('invalid routine policy');
   const o=raw as Record<string,unknown>;
-  const v2=o.mode==='owner-confirmed-media-v2';
-  const keys=['mode','epoch',v2?'hosts':'host','ingestionEnabled','executionEnabled'];
+  const v2=o.mode==='owner-confirmed-media-v2',v3=o.mode==='owner-confirmed-media-v3';
+  const keys=['mode','epoch',(v2||v3)?'hosts':'host','ingestionEnabled','executionEnabled'];
   if(Reflect.ownKeys(o).length!==keys.length||keys.some(k=>!Object.hasOwn(o,k)||!('value' in Object.getOwnPropertyDescriptor(o,k)!))||
-     (!v2&&o.mode!=='owner-confirmed-media-v1')||typeof o.epoch!=='string'||!/^[a-f0-9]{64}$/.test(o.epoch)||
+     (!v2&&!v3&&o.mode!=='owner-confirmed-media-v1')||typeof o.epoch!=='string'||!/^[a-f0-9]{64}$/.test(o.epoch)||
      typeof o.ingestionEnabled!=='boolean'||typeof o.executionEnabled!=='boolean')throw Error('invalid routine policy');
-  // v1 retains its original authority. v2 requires an explicit local operator
-  // migration; only these two exact destinations are accepted in this order.
-  if(v2?(!Array.isArray(o.hosts)||o.hosts.length!==2||o.hosts[0]!==ROUTINE_MEDIA_HOST||o.hosts[1]!==ROUTINE_MEDIA_UK_HOST):o.host!==ROUTINE_MEDIA_HOST)throw Error('invalid routine destinations');
-  const allowedHosts=Object.freeze(v2?[ROUTINE_MEDIA_HOST,ROUTINE_MEDIA_UK_HOST]:[ROUTINE_MEDIA_HOST]);
+  // v1/v2 retain their exact prior authority. v3 is image-only, requires
+  // explicit local operator migration, and admits only the fixed ordered list.
+  if(v3?!isExactImageV3Hosts(o.hosts):v2?(!Array.isArray(o.hosts)||o.hosts.length!==2||o.hosts[0]!==ROUTINE_MEDIA_HOST||o.hosts[1]!==ROUTINE_MEDIA_UK_HOST):o.host!==ROUTINE_MEDIA_HOST)throw Error('invalid routine destinations');
+  const allowedHosts=v3?IMAGE_V3_HOSTS:Object.freeze(v2?[ROUTINE_MEDIA_HOST,ROUTINE_MEDIA_UK_HOST]:[ROUTINE_MEDIA_HOST]);
   return Object.freeze({epoch:o.epoch,host:ROUTINE_MEDIA_HOST,allowedHosts,ingestionEnabled:o.ingestionEnabled,executionEnabled:o.executionEnabled});
 }
 export async function readRoutineMediaPolicy(dir:string){

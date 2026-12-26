@@ -18,6 +18,7 @@ type Normalized=Readonly<{bytes:Uint8Array;mime:Mime;width:number;height:number}
 type Asset=Readonly<{workspaceId:string;expiresAt:number;image:{assetId:string;sha256:string;byteLength:number;mime:Mime;width:number;height:number;altText:string}}>;
 export type MediaDependencies={authorize:()=>Promise<MediaAccess>;readPolicy:()=>Promise<MediaPolicy>;retrieve:(url:string,hosts:readonly string[],mime?:InputMime)=>Promise<{bytes:Uint8Array;mime:InputMime}>;normalize:(bytes:Buffer)=>Promise<Uint8Array>;parseNormalized:(output:Uint8Array)=>Normalized;persist:(workspaceId:string,input:Normalized&{altText:string},ttlMs:number)=>Promise<Asset>;now?:()=>number};
 import { createHash } from 'node:crypto';
+import { IMAGE_EU_CONTENT_HOST,isExactImageV3Hosts } from '../core/image-destinations.ts';
 const mime=(v:unknown):v is InputMime=>v==='image/png'||v==='image/jpeg'||v==='image/webp';
 const pos=(n:unknown):n is number=>typeof n==='number'&&Number.isSafeInteger(n)&&n>0;
 const uuid=(v:unknown):v is string=>typeof v==='string'&&/^[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/.test(v);
@@ -36,7 +37,10 @@ function authorized(a:MediaAccess){if(!a||a.context?.actorId!==ACTOR||a.context.
 function checkedPolicy(p:MediaPolicy,now:number){
   if(!p||p.enabled!==true||!text(p.epoch,128)||typeof p.host!=='string'||!/^(?=.{1,253}$)(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,63}$/.test(p.host)||!pos(p.expiresAt)||p.expiresAt<=now)throw Error('media disabled');
   const hosts=p.allowedHosts??[p.host];
-  if(!Array.isArray(hosts)||hosts.length<1||hosts.length>2||hosts[0]!==p.host||new Set(hosts).size!==hosts.length||
+  const v3=isExactImageV3Hosts(hosts);
+  // The new content host and any three-host policy require the exact compiled
+  // image v3 list. Legacy one/two-host behavior is otherwise unchanged.
+  if(!Array.isArray(hosts)||hosts.length<1||(hosts.length>2&&!v3)||(hosts.includes(IMAGE_EU_CONTENT_HOST)&&!v3)||hosts[0]!==p.host||new Set(hosts).size!==hosts.length||
      hosts.some(h=>typeof h!=='string'||!/^(?=.{1,253}$)(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,63}$/.test(h)))throw Error('invalid media destinations');
   return Object.freeze({enabled:true,epoch:p.epoch,host:p.host,allowedHosts:Object.freeze([...hosts]),expiresAt:p.expiresAt});
 }
